@@ -264,7 +264,10 @@ static void init_items(void) {
 /* ================================================================== */
 /*  Shell state                                                        */
 /* ================================================================== */
-static unsigned char renderer_buf[8 * 1024 * 1024];
+/* Renderer state lives in this static buffer; take the size from the engine
+ * contract so the renderer growing past a guessed 8 MiB cannot silently turn
+ * zcsr_gl_create into a NULL "no renderer" at startup. */
+static unsigned char renderer_buf[ZCSR_GL_RENDERER_BYTES];
 static unsigned char input_buf[4 * 1024];
 static unsigned char inputext_buf[8 * 1024];
 #if defined(ZCSR_RUNTIME_WITH_SETTINGS_PAGE)
