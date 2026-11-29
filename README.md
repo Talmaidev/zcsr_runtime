@@ -85,18 +85,18 @@ defaults `ZCSR_ENGINE_DIR` and `ZCSR_UIM_DIR` to sibling checkouts; override the
 for another layout.
 
 ```bat
-cmake -S . -B ..\zcsr-build\zcsr_runtime\main -G "Visual Studio 18 2026" -A x64
-cmake --build ..\zcsr-build\zcsr_runtime\main --config Release
-ctest --test-dir ..\zcsr-build\zcsr_runtime\main -C Release --output-on-failure
+cmake -S . -B ..\..\build\zcsr\zcsr_runtime\main -G "Visual Studio 18 2026" -A x64
+cmake --build ..\..\build\zcsr\zcsr_runtime\main --config Release
+ctest --test-dir ..\..\build\zcsr\zcsr_runtime\main -C Release --output-on-failure
 ```
 
 Settings page build:
 
 ```bat
-cmake -S . -B ..\zcsr-build\zcsr_runtime\settings -G "Visual Studio 18 2026" -A x64 ^
+cmake -S . -B ..\..\build\zcsr\zcsr_runtime\settings -G "Visual Studio 18 2026" -A x64 ^
   -DZCSR_RUNTIME_WITH_SETTINGS_PAGE=ON
-cmake --build ..\zcsr-build\zcsr_runtime\settings --config Release
-ctest --test-dir ..\zcsr-build\zcsr_runtime\settings -C Release --output-on-failure
+cmake --build ..\..\build\zcsr\zcsr_runtime\settings --config Release
+ctest --test-dir ..\..\build\zcsr\zcsr_runtime\settings -C Release --output-on-failure
 ```
 
 Options:
@@ -129,8 +129,8 @@ Options:
   at `${CMAKE_BINARY_DIR}/zcsr_player` for single-config generators and
   `${CMAKE_BINARY_DIR}/Debug/zcsr_player` for multi-config generators; Run uses
   the same CMake build that produced the editor and launches that executable.
-  macOS uses the Cocoa host backend; it still needs real-Mac build/startup
-  smoke before it is treated as release-verified.
+  macOS uses the Cocoa host backend, wired through the same runtime host and
+  player entry points.
 
 ## License
 
