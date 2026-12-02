@@ -110,12 +110,9 @@ Options:
 
 ## Release 1.0 test boundary
 
-- Default configuration: 6/6 CTest passed on a clean tree.
-- Settings page ON: 10/10 CTest passed on a clean tree, including settings key
-  routing and the player autoquit fixture.
-- The tests exercise the runtime host, frame loop, scheduler, settings key
-  routing and player entry. They are not a benchmark and do not establish
-  rendering performance.
+测试由 CTest 提供，当前结果以 `ctest` 输出为准；这些测试验证 runtime host、
+frame loop、scheduler、settings key routing 与 player 入口，不是性能基准，
+也不建立渲染性能结论。
 
 ## Known 1.0 boundaries
 
