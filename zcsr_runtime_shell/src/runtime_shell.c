@@ -392,6 +392,7 @@ static bool w_settings_open = false;
 static zcsr_keycode w_settings_last_key = ZCSR_KEY_NONE; /* test observation only */
 #endif
 static int  w_cw = SHELL_W, w_ch = SHELL_H;
+static int  w_startup_w = SHELL_W, w_startup_h = SHELL_H;
 static unsigned char w_prev_mouse_buttons = 0;
 static bool w_autoquit = false;
 static int  w_frame = 0;
@@ -451,14 +452,14 @@ static void apply_settings(void) {
     if (mode == 1) wm = ZCSR_WINDOW_BORDERLESS;
     else if (mode == 2) wm = ZCSR_WINDOW_FULLSCREEN;
     zcsr_surface_set_mode(w_surface, wm);
-    zcsr_log_write(ZCSR_LOG_INFO, "shell", "[apply] display mode: %s\n", mode_opts[mode]);
+    zcsr_log_write(ZCSR_LOG_LEVEL_INFO, "shell", "[apply] display mode: %s\n", mode_opts[mode]);
 
     if (mode == 0) {
         static const int rw[] = { 1280, 1600, 1920, 2560, 3840 };
         static const int rh[] = { 720, 900, 1080, 1440, 2160 };
         int ri = g_video[V_RESOLUTION].value;
         zcsr_surface_set_client_size(w_surface, rw[ri], rh[ri]);
-        zcsr_log_write(ZCSR_LOG_INFO, "shell", "[apply] resolution: %dx%d\n", rw[ri], rh[ri]);
+        zcsr_log_write(ZCSR_LOG_LEVEL_INFO, "shell", "[apply] resolution: %dx%d\n", rw[ri], rh[ri]);
     }
 
     {
@@ -467,15 +468,15 @@ static void apply_settings(void) {
             zcsr_display_info info;
             if (zcsr_display_get(di, &info)) {
                 zcsr_surface_move_to_display(w_surface, info.id);
-                zcsr_log_write(ZCSR_LOG_INFO, "shell", "[apply] display: %s\n", info.name);
+                zcsr_log_write(ZCSR_LOG_LEVEL_INFO, "shell", "[apply] display: %s\n", info.name);
             }
         }
     }
 
     zcsr_gl_set_vsync(w_renderer, g_video[V_VSYNC].toggle_value);
-    zcsr_log_write(ZCSR_LOG_INFO, "shell", "[apply] vsync: %s\n", g_video[V_VSYNC].toggle_value ? "On" : "Off");
+    zcsr_log_write(ZCSR_LOG_LEVEL_INFO, "shell", "[apply] vsync: %s\n", g_video[V_VSYNC].toggle_value ? "On" : "Off");
 
-    zcsr_log_write(ZCSR_LOG_INFO, "shell", "[apply] interface: settings opacity %.0f%% dim %.0f%%\n",
+    zcsr_log_write(ZCSR_LOG_LEVEL_INFO, "shell", "[apply] interface: settings opacity %.0f%% dim %.0f%%\n",
            g_interface[I_OPACITY].slider_value, g_interface[I_DIM].slider_value);
 
     /* Texture Quality 以前只是存了个索引。现在它真的改默认采样：
@@ -486,7 +487,7 @@ static void apply_settings(void) {
         int ti = g_graphics[G_TEXTURE].value;
         bool linear = (ti > 0);
         zcsr_gl_set_texture_filter_default(w_renderer, linear);
-        zcsr_log_write(ZCSR_LOG_INFO, "shell", "[apply] texture quality: %s -> default filter %s\n",
+        zcsr_log_write(ZCSR_LOG_LEVEL_INFO, "shell", "[apply] texture quality: %s -> default filter %s\n",
                tex_names[ti < 0 || ti > 3 ? 0 : ti], linear ? "LINEAR" : "NEAREST");
     }
 
@@ -494,11 +495,11 @@ static void apply_settings(void) {
         int cw = 0, ch = 0;
         zcsr_surface_get_client_size(w_surface, &cw, &ch);
         if (cw > 0 && ch > 0) { w_cw = cw; w_ch = ch; }
-        zcsr_log_write(ZCSR_LOG_INFO, "shell", "[apply] client size now %dx%d\n", w_cw, w_ch);
+        zcsr_log_write(ZCSR_LOG_LEVEL_INFO, "shell", "[apply] client size now %dx%d\n", w_cw, w_ch);
     }
 
-    zcsr_log_write(ZCSR_LOG_INFO, "shell", "[apply] graphics/audio values applied (pipeline print-only)\n");
-    zcsr_log_write(ZCSR_LOG_INFO, "shell", "[apply] ---\n");
+    zcsr_log_write(ZCSR_LOG_LEVEL_INFO, "shell", "[apply] graphics/audio values applied (pipeline print-only)\n");
+    zcsr_log_write(ZCSR_LOG_LEVEL_INFO, "shell", "[apply] ---\n");
 }
 
 static void reset_defaults(void) {
@@ -531,7 +532,7 @@ static void reset_defaults(void) {
     g_interface[I_DIM].slider_value = 62.0f;
 
     zcsr_game_settings_reset(w_settings);
-    zcsr_log_write(ZCSR_LOG_INFO, "shell", "[reset] defaults restored\n");
+    zcsr_log_write(ZCSR_LOG_LEVEL_INFO, "shell", "[reset] defaults restored\n");
 }
 
 /* Makes sure the offscreen panel texture exists at the overlay layout size. */
@@ -557,7 +558,7 @@ static void open_settings_overlay(void) {
     layout_settings_overlay(&px, &py, &pw, &ph);
     panel_tex_ensure();
     w_settings_open = true;
-    zcsr_log_write(ZCSR_LOG_INFO, "shell", "[shell] settings open\n");
+    zcsr_log_write(ZCSR_LOG_LEVEL_INFO, "shell", "[shell] settings open\n");
 }
 
 static void close_settings(bool apply) {
@@ -568,7 +569,7 @@ static void close_settings(bool apply) {
         zcsr_game_settings_cancel(w_settings);
     }
     w_settings_open = false;
-    zcsr_log_write(ZCSR_LOG_INFO, "shell", "[shell] settings closed (%s)\n", apply ? "applied" : "cancelled");
+    zcsr_log_write(ZCSR_LOG_LEVEL_INFO, "shell", "[shell] settings closed (%s)\n", apply ? "applied" : "cancelled");
 }
 
 bool zcsr_runtime_shell_test_settings_open(void) {
@@ -781,17 +782,39 @@ int zcsr_runtime_shell_run(const zcsr_runtime_shell_module* modules, int module_
     if (module_count > SHELL_MAX_MODULES) module_count = SHELL_MAX_MODULES;
     w_modules = modules;
     w_module_count = module_count;
+    /* Optional host-provided startup resolution. The renderer's offscreen frame
+     * is sized from the surface at zcsr_gl_create(), so the size has to be in
+     * place before that call; a later surface resize does not resize the FBO. */
+    {
+        int shell_w = SHELL_W;
+        int shell_h = SHELL_H;
+        const char* ws = getenv("ZCSR_SHELL_W");
+        const char* hs = getenv("ZCSR_SHELL_H");
+        if (ws != NULL && hs != NULL) {
+            char* endw;
+            char* endh;
+            long w = strtol(ws, &endw, 10);
+            long h = strtol(hs, &endh, 10);
+            if (endw != ws && endh != hs && *endw == '\0' && *endh == '\0' &&
+                w >= 320 && h >= 240 && w <= 3840 && h <= 2160) {
+                shell_w = (int)w;
+                shell_h = (int)h;
+            }
+        }
+        w_startup_w = shell_w;
+        w_startup_h = shell_h;
+    }
     /* A single module is the application itself (editor/player): use its name
      * as the OS title. Multi-module shells keep the neutral test-host title. */
     if (module_count == 1 && modules && modules[0].title && modules[0].title[0])
         shell_title = modules[0].title;
     w_frame_host.renderer = NULL;
-    w_frame_host.cw = SHELL_W;
-    w_frame_host.ch = SHELL_H;
+    w_frame_host.cw = w_startup_w;
+    w_frame_host.ch = w_startup_h;
     w_tasks = zcsr_task_scheduler_create(4);
     w_frame_loop = zcsr_frame_loop_create((size_t)module_count + 1u);
     if (!w_frame_loop) {
-        zcsr_log_write(ZCSR_LOG_ERROR, "shell", "FAIL: frame loop allocation\n");
+        zcsr_log_write(ZCSR_LOG_LEVEL_ERROR, "shell", "FAIL: frame loop allocation\n");
         zcsr_task_scheduler_destroy(w_tasks);
         w_tasks = NULL;
         return 1;
@@ -806,7 +829,7 @@ int zcsr_runtime_shell_run(const zcsr_runtime_shell_module* modules, int module_
         desc.tick = shell_frame_tick;
         desc.shutdown = shell_frame_shutdown;
         if (!zcsr_frame_loop_add_module(w_frame_loop, &desc)) {
-            zcsr_log_write(ZCSR_LOG_ERROR, "shell", "FAIL: frame module registration\n");
+            zcsr_log_write(ZCSR_LOG_LEVEL_ERROR, "shell", "FAIL: frame module registration\n");
             zcsr_frame_loop_destroy(w_frame_loop);
             w_frame_loop = NULL;
             zcsr_task_scheduler_destroy(w_tasks);
@@ -816,12 +839,12 @@ int zcsr_runtime_shell_run(const zcsr_runtime_shell_module* modules, int module_
     }
     w_active_module = (module_count == 1) ? 0 : -1;
 
-    zcsr_log_write(ZCSR_LOG_INFO, "shell", "=== %s ===\n", shell_title);
+    zcsr_log_write(ZCSR_LOG_LEVEL_INFO, "shell", "=== %s ===\n", shell_title);
 #if defined(ZCSR_RUNTIME_WITH_SETTINGS_PAGE)
-    zcsr_log_write(ZCSR_LOG_INFO, "shell", "single-window shell; optional SETTINGS page enabled; %d module(s)\n",
+    zcsr_log_write(ZCSR_LOG_LEVEL_INFO, "shell", "single-window shell; optional SETTINGS page enabled; %d module(s)\n",
            module_count);
 #else
-    zcsr_log_write(ZCSR_LOG_INFO, "shell", "single-window shell; no page-manager dependency; %d module(s)\n",
+    zcsr_log_write(ZCSR_LOG_LEVEL_INFO, "shell", "single-window shell; no page-manager dependency; %d module(s)\n",
            module_count);
 #endif
 
@@ -830,16 +853,16 @@ int zcsr_runtime_shell_run(const zcsr_runtime_shell_module* modules, int module_
 #endif
 
     w_surface = zcsr_surface_create(shell_title,
-                                    (zcsr_rect){ 80, 80, SHELL_W, SHELL_H });
-    if (!w_surface) { zcsr_log_write(ZCSR_LOG_ERROR, "shell", "FAIL: no surface\n"); return 1; }
+                                    (zcsr_rect){ 80, 80, w_startup_w, w_startup_h });
+    if (!w_surface) { zcsr_log_write(ZCSR_LOG_LEVEL_ERROR, "shell", "FAIL: no surface\n"); return 1; }
 
     /* The platform default is a topmost fullscreen overlay (no taskbar, no Alt-Tab,
      * cursor feels lost). Switch to a NORMAL window immediately: taskbar icon,
      * Alt-Tab switchable, never topmost, visible mouse cursor. */
     if (!zcsr_surface_set_mode(w_surface, ZCSR_WINDOW_WINDOWED)) {
-        zcsr_log_write(ZCSR_LOG_ERROR, "shell", "WARN: windowed mode switch failed\n");
+        zcsr_log_write(ZCSR_LOG_LEVEL_ERROR, "shell", "WARN: windowed mode switch failed\n");
     }
-    zcsr_surface_set_client_size(w_surface, SHELL_W, SHELL_H);
+    zcsr_surface_set_client_size(w_surface, w_startup_w, w_startup_h);
 
     w_renderer = zcsr_gl_create(w_surface, renderer_buf, sizeof(renderer_buf));
     w_frame_host.renderer = w_renderer;
@@ -859,32 +882,32 @@ int zcsr_runtime_shell_run(const zcsr_runtime_shell_module* modules, int module_
             if (end && *end == '\0' && v > 0 && v <= 512) px = (int)v;
         }
         if (zcsr_gl_font_default(w_renderer, px, w_font_buf, sizeof(w_font_buf))) {
-            zcsr_log_write(ZCSR_LOG_INFO, "shell", "[font] default TTF bound @ %dpx (dpi %.2f)\n",
+            zcsr_log_write(ZCSR_LOG_LEVEL_INFO, "shell", "[font] default TTF bound @ %dpx (dpi %.2f)\n",
                            px, dpi);
         } else {
-            zcsr_log_write(ZCSR_LOG_INFO, "shell", "[font] no system TTF found, using builtin 8x8\n");
+            zcsr_log_write(ZCSR_LOG_LEVEL_INFO, "shell", "[font] no system TTF found, using builtin 8x8\n");
         }
     }
     if (!w_renderer) {
-        zcsr_log_write(ZCSR_LOG_ERROR, "shell", "FAIL: no renderer\n");
+        zcsr_log_write(ZCSR_LOG_LEVEL_ERROR, "shell", "FAIL: no renderer\n");
         zcsr_surface_destroy(w_surface);
         return 1;
     }
     zcsr_gl_set_vsync(w_renderer, true);
 
     w_input = zcsr_input_init(input_buf, sizeof(input_buf));
-    if (!w_input) { zcsr_log_write(ZCSR_LOG_ERROR, "shell", "FAIL: no input\n"); exit_code = 1; goto cleanup; }
+    if (!w_input) { zcsr_log_write(ZCSR_LOG_LEVEL_ERROR, "shell", "FAIL: no input\n"); exit_code = 1; goto cleanup; }
 
     w_inputext = zcsr_input_ext_init(inputext_buf, sizeof(inputext_buf));
-    if (!w_inputext) { zcsr_log_write(ZCSR_LOG_ERROR, "shell", "FAIL: no input_ext\n"); exit_code = 1; goto cleanup; }
+    if (!w_inputext) { zcsr_log_write(ZCSR_LOG_LEVEL_ERROR, "shell", "FAIL: no input_ext\n"); exit_code = 1; goto cleanup; }
 
     zcsr_surface_get_client_size(w_surface, &w_cw, &w_ch);
-    if (w_cw <= 0 || w_ch <= 0) { w_cw = SHELL_W; w_ch = SHELL_H; }
+    if (w_cw <= 0 || w_ch <= 0) { w_cw = w_startup_w; w_ch = w_startup_h; }
 
 #if defined(ZCSR_RUNTIME_WITH_SETTINGS_PAGE)
     w_settings = zcsr_runtime_shell_settings_create(settings_buf, sizeof(settings_buf),
                                              200, 90, 880, 540);
-    if (!w_settings) { zcsr_log_write(ZCSR_LOG_ERROR, "shell", "FAIL: settings create\n"); exit_code = 1; goto cleanup; }
+    if (!w_settings) { zcsr_log_write(ZCSR_LOG_LEVEL_ERROR, "shell", "FAIL: settings create\n"); exit_code = 1; goto cleanup; }
 
     /* 编辑器退出编辑态写下的几何覆盖，运行时读回同一个文件 —— 这样"在编辑器里挪过的
      * 按钮"真的出现在游戏里，而不是只留在编辑器会话。文件缺失就保持公式布局。 */
@@ -892,7 +915,7 @@ int zcsr_runtime_shell_run(const zcsr_runtime_shell_module* modules, int module_
         const char* layout_path = getenv("ZCSR_LAYOUT_PATH");
         if (!layout_path || !layout_path[0]) layout_path = "settings_layout.txt";
         if (zcsr_game_settings_load_overrides(w_settings, layout_path))
-            zcsr_log_write(ZCSR_LOG_INFO, "shell", "[settings] layout overrides loaded: %s\n", layout_path);
+            zcsr_log_write(ZCSR_LOG_LEVEL_INFO, "shell", "[settings] layout overrides loaded: %s\n", layout_path);
     }
 
     panel_tex_ensure();
@@ -903,9 +926,9 @@ int zcsr_runtime_shell_run(const zcsr_runtime_shell_module* modules, int module_
     if (w_module_count == 1) w_active_module = 0;
 
 #if defined(ZCSR_RUNTIME_WITH_SETTINGS_PAGE)
-    zcsr_log_write(ZCSR_LOG_INFO, "shell", "Ready. window %dx%d, %d display(s)\n", w_cw, w_ch, g_display_count);
+    zcsr_log_write(ZCSR_LOG_LEVEL_INFO, "shell", "Ready. window %dx%d, %d display(s)\n", w_cw, w_ch, g_display_count);
 #else
-    zcsr_log_write(ZCSR_LOG_INFO, "shell", "Ready. window %dx%d\n", w_cw, w_ch);
+    zcsr_log_write(ZCSR_LOG_LEVEL_INFO, "shell", "Ready. window %dx%d\n", w_cw, w_ch);
 #endif
     fflush(stdout);
 
@@ -996,7 +1019,7 @@ int zcsr_runtime_shell_run(const zcsr_runtime_shell_module* modules, int module_
                         if (point_in_rect(mst.x, mst.y, x, y, bw, bh)) {
                             if (i < w_module_count) {
                                 w_active_module = i;
-                                zcsr_log_write(ZCSR_LOG_INFO, "shell", "[shell] enter module: %s\n", w_modules[i].title);
+                                zcsr_log_write(ZCSR_LOG_LEVEL_INFO, "shell", "[shell] enter module: %s\n", w_modules[i].title);
                             }
 #if defined(ZCSR_RUNTIME_WITH_SETTINGS_PAGE)
                             else if (i == w_module_count) {
@@ -1013,7 +1036,7 @@ int zcsr_runtime_shell_run(const zcsr_runtime_shell_module* modules, int module_
                     float x, y, bw, bh;
                     home_back_rect(&x, &y, &bw, &bh);
                     if (w_module_count > 1 && point_in_rect(mst.x, mst.y, x, y, bw, bh)) {
-                        zcsr_log_write(ZCSR_LOG_INFO, "shell", "[shell] back to home\n");
+                        zcsr_log_write(ZCSR_LOG_LEVEL_INFO, "shell", "[shell] back to home\n");
                         w_active_module = -1;
                     }
                 }
@@ -1056,7 +1079,7 @@ int zcsr_runtime_shell_run(const zcsr_runtime_shell_module* modules, int module_
                 }
 #endif
                 if (!consumed && ev.key == ZCSR_KEY_ESCAPE) {
-                    zcsr_log_write(ZCSR_LOG_INFO, "shell", "[shell] back to home\n");
+                    zcsr_log_write(ZCSR_LOG_LEVEL_INFO, "shell", "[shell] back to home\n");
                     w_active_module = -1;
                 }
             }
@@ -1065,19 +1088,19 @@ int zcsr_runtime_shell_run(const zcsr_runtime_shell_module* modules, int module_
         /* ---- autoquit self-test script ---- */
         if (w_autoquit && w_frame == 20 && w_module_count > 0) {
             w_active_module = 0;
-            zcsr_log_write(ZCSR_LOG_INFO, "shell", "autoquit: enter module 0\n");
+            zcsr_log_write(ZCSR_LOG_LEVEL_INFO, "shell", "autoquit: enter module 0\n");
         }
         if (w_autoquit && w_frame == 40 && w_module_count > 0) {
             if (w_modules[0].key != NULL) {
                 (void)w_modules[0].key(ZCSR_KEY_SPACE, w_modules[0].user);
-                zcsr_log_write(ZCSR_LOG_INFO, "shell", "autoquit: sent SPACE to module\n");
+                zcsr_log_write(ZCSR_LOG_LEVEL_INFO, "shell", "autoquit: sent SPACE to module\n");
             }
         }
         if (w_autoquit && w_frame == 50 && w_module_count > 0 &&
             w_modules[0].pointer != NULL) {
             w_modules[0].pointer(300, 110, ZCSR_MOUSE_LEFT, ZCSR_MOUSE_LEFT, 0,
                                  w_modules[0].user);
-            zcsr_log_write(ZCSR_LOG_INFO, "shell", "autoquit: sent pointer down\n");
+            zcsr_log_write(ZCSR_LOG_LEVEL_INFO, "shell", "autoquit: sent pointer down\n");
         }
         if (w_autoquit && w_frame == 55 && w_module_count > 0 &&
             w_modules[0].pointer != NULL) {
@@ -1107,7 +1130,7 @@ int zcsr_runtime_shell_run(const zcsr_runtime_shell_module* modules, int module_
                 double dt = (double)(now_ns - frame_start_ns) / 1000000000.0;
                 if (dt <= 0.0) dt = 1.0 / 60.0;
                 if (!zcsr_frame_loop_tick(w_frame_loop, &w_frame_host, dt)) {
-                    zcsr_log_write(ZCSR_LOG_ERROR, "shell", "FAIL: module frame\n");
+                    zcsr_log_write(ZCSR_LOG_LEVEL_ERROR, "shell", "FAIL: module frame\n");
                     w_running = false;
                     break;
                 }
@@ -1164,7 +1187,7 @@ cleanup:
     if (w_inputext) zcsr_input_ext_shutdown(w_inputext);
     if (w_renderer) zcsr_gl_destroy(w_renderer);
     if (w_surface) zcsr_surface_destroy(w_surface);
-    zcsr_log_write(ZCSR_LOG_INFO, "shell", "=== window shell ended (%d frames) ===\n", w_frame);
+    zcsr_log_write(ZCSR_LOG_LEVEL_INFO, "shell", "=== window shell ended (%d frames) ===\n", w_frame);
     return exit_code;
 }
 
