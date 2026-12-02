@@ -32,7 +32,9 @@ typedef struct zcsr_frame_module_desc {
 } zcsr_frame_module_desc;
 
 zcsr_frame_loop* zcsr_frame_loop_create(size_t capacity);
-/* Calls shutdown for initialized modules, then frees the loop. */
+/* Calls shutdown for initialized modules with the host recorded by the last
+ * tick or shutdown call, then frees the loop. The host pointer must stay valid
+ * until destroy returns. */
 void zcsr_frame_loop_destroy(zcsr_frame_loop* loop);
 
 bool zcsr_frame_loop_add_module(zcsr_frame_loop* loop,

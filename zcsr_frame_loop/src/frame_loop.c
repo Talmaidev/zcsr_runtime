@@ -16,6 +16,7 @@ struct zcsr_frame_loop {
     double fixed_step;
     double accumulator;
     unsigned long long frame_index;
+    void* last_host;
 };
 
 zcsr_frame_loop* zcsr_frame_loop_create(size_t capacity) {
@@ -37,6 +38,7 @@ zcsr_frame_loop* zcsr_frame_loop_create(size_t capacity) {
 void zcsr_frame_loop_shutdown(zcsr_frame_loop* loop, void* host) {
     size_t i;
     if (loop == NULL) return;
+    loop->last_host = host;
     for (i = 0; i < loop->count; ++i) {
         FrameModule* module = &loop->modules[i];
         if (!module->initialized) continue;
@@ -48,7 +50,7 @@ void zcsr_frame_loop_shutdown(zcsr_frame_loop* loop, void* host) {
 
 void zcsr_frame_loop_destroy(zcsr_frame_loop* loop) {
     if (loop == NULL) return;
-    zcsr_frame_loop_shutdown(loop, NULL);
+    zcsr_frame_loop_shutdown(loop, loop->last_host);
     free(loop->modules);
     free(loop);
 }
@@ -122,6 +124,7 @@ static bool frame_run_once(zcsr_frame_loop* loop, void* host, double dt) {
 
 bool zcsr_frame_loop_tick(zcsr_frame_loop* loop, void* host, double elapsed_seconds) {
     if (loop == NULL) return false;
+    loop->last_host = host;
     if (elapsed_seconds < 0.0) elapsed_seconds = 0.0;
     if (loop->fixed_step > 0.0) {
         size_t steps = 0u;
