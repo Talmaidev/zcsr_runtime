@@ -80,7 +80,7 @@ name is `zcsr_page_manager`; the old name is a compatibility name.
 
 ## Build
 
-Requirements: CMake 3.16+, C11, and the engine/UIM repositories. The top level
+Requirements: CMake 3.16+, C17, and the engine/UIM repositories. The top level
 defaults `ZCSR_ENGINE_DIR` and `ZCSR_UIM_DIR` to sibling checkouts; override them
 for another layout.
 
