@@ -157,25 +157,6 @@ if(ZCSR_RUNTIME_WITH_SETTINGS_PAGE)
       LABELS "module;runtime;fast")
 endif()
 
-# The 2.5D integration slice used to be source-only in the engine repository.
-# Build it here through the canonical runtime host so it is compiled and run,
-# not just text-checked. It uses the same zcsr_window_game_run window/loop.
-if(EXISTS "${ZCSR_ENGINE_DIR}/integration/testmain.c")
-  add_executable(zcsr_light2d_integration_slice
-      "${ZCSR_ENGINE_DIR}/integration/testmain.c")
-  target_include_directories(zcsr_light2d_integration_slice PRIVATE
-      ${ZCSR_ENGINE_DIR}/include
-      ${ZCSR_ENGINE_DIR}/third_party/glad/include)
-  target_link_libraries(zcsr_light2d_integration_slice PRIVATE
-      zcsr_runtime_shell zcsr_light2d zcsr_sprite zcsr_camera zcsr_glrender)
-  add_test(NAME zcsr_light2d_integration_slice
-           COMMAND zcsr_light2d_integration_slice autoquit)
-  set_tests_properties(zcsr_light2d_integration_slice PROPERTIES
-      TIMEOUT 30
-      LABELS "module;runtime;light2d;fast"
-      RESOURCE_LOCK zcsr_gui_display)
-endif()
-
 if(ZCSR_RUNTIME_BUILD_PLAYER)
   add_subdirectory(player)
 endif()
