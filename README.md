@@ -1,6 +1,6 @@
 # ZCSR Runtime
 
-Version: 1.0.0. The `main` branch is the canonical history.
+Version: 1.0.0 (internal). The `main` branch is the canonical history; no release tag is currently published.
 
 Runtime is the **runtime host**: the single OS-window, surface, input-pump and
 main-loop owner for ZCSR products. It links the engine and, when the product
