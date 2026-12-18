@@ -18,4 +18,3 @@ scope
   text_scale 1.4 and the 16 px font constant are gone (96 DPI = 1.0)
 - pointer positions stay in device pixels, the same space the scaled layout
   uses, so hit testing is not double-scaled
-- CTest 17/17 Release (Windows, VS 18 2026)

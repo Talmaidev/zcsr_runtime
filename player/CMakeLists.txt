@@ -34,8 +34,7 @@ target_link_libraries(zcsr_player PRIVATE
     zcsr_image
     zcsr_input
     zcsr_inputext
-    zcsr_camera
-    zcsr_camera3d
+    zcsr_camera_3d_ortho
     zcsr_sprite
     zcsr_scene
     zcsr_scene_io
