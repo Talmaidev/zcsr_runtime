@@ -18,3 +18,6 @@ scope
   text_scale 1.4 and the 16 px font constant are gone (96 DPI = 1.0)
 - pointer positions stay in device pixels, the same space the scaled layout
   uses, so hit testing is not double-scaled
+
+2026-12-20
+- add a Linux CI workflow (configure + build + CTest, headless; sibling engine/UIM checkouts)

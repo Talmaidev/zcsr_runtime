@@ -1,0 +1,53 @@
+# Continuous integration for zcsr_runtime: configure + build + CTest on Linux.
+# Runtime pulls the engine and UIM through their CMake targets; the repos are
+# checked out as sibling directories so the default CMake paths resolve.
+name: ci
+
+on:
+  push:
+  pull_request:
+
+env:
+  ZCSR_OWNER: ${{ github.repository_owner }}
+
+jobs:
+  linux:
+    name: Linux (GCC, Release, headless)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out engine
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ env.ZCSR_OWNER }}/zero-coupling-signal-router
+          path: zero-coupling-signal-router
+
+      - name: Check out UIM
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ env.ZCSR_OWNER }}/UIM
+          path: UIM
+
+      - name: Check out runtime
+        uses: actions/checkout@v4
+        with:
+          path: zcsr_runtime
+
+      - name: Install minimal build toolchain
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential g++ cmake pkg-config libgl1-mesa-dev
+
+      - name: Configure runtime (out-of-tree, headless)
+        run: >-
+          cmake -S zcsr_runtime -B ${{ runner.temp }}/zcsr-runtime-build
+          -DCMAKE_BUILD_TYPE=Release
+          -DCMAKE_C_COMPILER=gcc
+          -DZCSR_LINUX_WINDOW_BACKEND=none
+          -DZCSR_AUDIO_BACKEND=none
+
+      - name: Build
+        run: cmake --build ${{ runner.temp }}/zcsr-runtime-build --parallel
+
+      - name: CTest
+        run: ctest --test-dir ${{ runner.temp }}/zcsr-runtime-build --output-on-failure
