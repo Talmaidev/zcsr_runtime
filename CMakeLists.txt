@@ -4,6 +4,10 @@ cmake_minimum_required(VERSION 3.16)
 # Same layout guard as zero-coupling-signal-router. CMake 3.16 compatible
 # (file(TO_CMAKE_PATH), no cmake_path): in-source / in-repo build directories
 # are refused at configure time so the source tree stays free of build output.
+#
+# Build layout: <build-root>/<repo>/<preset>. The guard default <build-root>
+# is <checkout-parent>/build/zcsr, so the default tree is
+# <checkout-parent>/build/zcsr/<repo>/<preset>.
 if(CMAKE_BINARY_DIR)
   file(TO_CMAKE_PATH "${CMAKE_SOURCE_DIR}" _zcsr_guard_src)
   file(TO_CMAKE_PATH "${CMAKE_BINARY_DIR}" _zcsr_guard_bin)

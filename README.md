@@ -31,7 +31,7 @@ API details belong in a module's header comments (and, if a repo adds one,
 | `zcsr_frame_loop/` | Frame iteration, lazy module init/tick/shutdown, service ordering, optional fixed step (at most 8 substeps per call). | `zcsr_frame_loop.h` |
 | `zcsr_task_scheduler/` | Generic worker pool. Non-blocking submit, blocking wait, `parallel_for` with inline fallback if scheduling fails. No render/UI/file knowledge. | `zcsr_task_scheduler.h` |
 | `zcsr_runtime_shell/` | The only window/main-loop owner. Hosts a module table, keyboard/pointer/close routing, optional settings overlay, shared surface/renderer and task pool. | `zcsr_runtime_shell.h` |
-| `player/` | Standalone `zcsr_player` executable. Loads a UIM project, renders pages through UIM, and never compiles editor chrome or ImGui. | `zcsr_player --play <project.uireproj>` |
+| `player/` | Standalone `zcsr_player` executable. Loads a UIM project and renders pages through UIM; it never compiles editor chrome or ImGui. With no argument it opens `project.uireproj` beside the executable; a `.uiproj` scene fixture can also be loaded through `--play`. The checked fixtures are `tests/fixtures/rule_demo.uireproj` and `tests/fixtures/scene_demo.uiproj`. | `zcsr_player --play <project.uireproj|project.uiproj>` |
 | `tests/` | Runtime-level frame-loop and shell tests, plus the player autoquit fixture. | CTest |
 
 ### Frame loop
@@ -75,8 +75,8 @@ handled its own unsaved-work confirmation.
 overlay and its read-only test hooks. The default is `OFF`, so the default build
 has no setting-page dependency and no SETTINGS entry. When the option is ON, the
 top level forces `ZCSR_UIM_WITH_PAGE_MANAGER=ON` so a reused CMake cache cannot
-silently omit the legacy `zcsr_ui_page_manager` target. The canonical target
-name is `zcsr_page_manager`; the old name is a compatibility name.
+silently omit the page-manager target. The real CMake target is
+`zcsr_ui_page_manager`; `zcsr_page_manager` is a compatibility alias.
 
 ## Build
 
@@ -95,6 +95,11 @@ cmake -S . -B ..\..\build\zcsr\zcsr_runtime\main -G "Visual Studio 18 2026" -A x
 cmake --build ..\..\build\zcsr\zcsr_runtime\main --config Release
 ctest --test-dir ..\..\build\zcsr\zcsr_runtime\main -C Release --output-on-failure
 ```
+
+Build layout: `<build-root>/<repo>/<preset>`. The guard default `<build-root>` is
+`<checkout-parent>/build/zcsr`, so the default tree is
+`<checkout-parent>/build/zcsr/<repo>/<preset>`; `<repo>` is `zcsr_runtime` and
+`<preset>` is the build label (for example `main` or `settings`).
 
 ### Linux headless / CI
 
@@ -127,8 +132,8 @@ Options:
 - `ZCSR_RUNTIME_BUILD_PLAYER=ON` (default): builds `zcsr_player` and its autoquit
   test. Requires UIM.
 - `ZCSR_RUNTIME_WITH_SETTINGS_PAGE=OFF` (default): no setting page container;
-  `ON` adds the settings overlay and forces the legacy UIM
-  `zcsr_ui_page_manager` target on. Canonical target alias: `zcsr_page_manager`.
+  `ON` adds the settings overlay and forces the UIM `zcsr_ui_page_manager`
+  target on; `zcsr_page_manager` is its compatibility alias.
 - `ZCSR_ENGINE_DIR`, `ZCSR_UIM_DIR`: source directories for the two dependencies.
 
 ## Environment variables
@@ -163,10 +168,14 @@ frame loop、scheduler、settings key routing 与 player 入口，不是性能�
   provides no Android backend; Android 13+ (API 33+) belongs to the ZCSR platform
   baseline, not this desktop target. Linux builds the player
   at `${CMAKE_BINARY_DIR}/zcsr_player` for single-config generators and
-  `${CMAKE_BINARY_DIR}/Debug/zcsr_player` for multi-config generators; Run uses
-  the same CMake build that produced the editor and launches that executable.
-  macOS uses the Cocoa host backend, wired through the same runtime host and
-  player entry points.
+  `${CMAKE_BINARY_DIR}/Debug/zcsr_player` for multi-config generators; the
+  editor's CMake Run entrypoint builds and launches that player from the editor's
+  own build tree, while a standalone runtime build never compiles the editor.
+  Runtime owns no Cocoa backend: the macOS window, renderer and input backends are
+  engine modules (`modules/platform/platform_cocoa.m`,
+  `modules/glrender/glrender_cocoa.m`, `modules/input/input_cocoa.m`,
+  `modules/inputext/inputext_cocoa.m`, `modules/audio/audio_cocoa.m`); runtime
+  and player reuse them through the engine targets.
 
 ## License
 
