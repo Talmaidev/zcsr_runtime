@@ -616,7 +616,8 @@ static void render_home(zcsr_gl_renderer* r, int mx, int my) {
     int total = home_button_count();
     zcsr_gl_draw_text(r, "ZCSR // INTEGRATION SHELL", 24.0f, 48.0f, 2.4f,
                       SHELL_ACCENT[0], SHELL_ACCENT[1], SHELL_ACCENT[2], 1.0f);
-    zcsr_gl_draw_text(r, "window skeleton v0 (id pending)", 24.0f, 84.0f, 1.0f,
+    zcsr_gl_draw_text(r, "Runtime host: single window, surface and main loop",
+                      24.0f, 84.0f, 1.0f,
                       0.45f, 0.47f, 0.52f, 1.0f);
 
     for (i = 0; i < total; ++i) {

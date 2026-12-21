@@ -21,3 +21,11 @@ scope
 
 2026-12-20
 - add a Linux CI workflow (configure + build + CTest, headless; sibling engine/UIM checkouts)
+
+2026-12-21
+- the exported runtime package no longer declares an unconditional UIM
+  dependency; the exported scheduler, frame-loop and shell targets depend only
+  on the engine and Threads. UIM remains private to the player and the optional
+  settings-page features
+- the home screen subtitle uses the runtime-host product title instead of the
+  skeleton placeholder label
