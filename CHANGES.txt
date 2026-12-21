@@ -19,6 +19,15 @@ scope
 - pointer positions stay in device pixels, the same space the scaled layout
   uses, so hit testing is not double-scaled
 
+2026-12-02
+- shell startup size reads ZCSR_SHELL_W / ZCSR_SHELL_H before renderer creation
+  so the offscreen framebuffer matches the requested startup size; log calls
+  use the current ZCSR_LOG_LEVEL_* API
+
+2026-12-18
+- player links the engine's zcsr_camera_3d_ortho camera module; legacy camera
+  targets and the dormant engine integration testmain slice are removed
+
 2026-12-20
 - add a Linux CI workflow (configure + build + CTest, headless; sibling engine/UIM checkouts)
 
