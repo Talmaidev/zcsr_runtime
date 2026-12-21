@@ -80,15 +80,38 @@ name is `zcsr_page_manager`; the old name is a compatibility name.
 
 ## Build
 
-Requirements: CMake 3.16+, C17, and the engine/UIM repositories. The top level
-defaults `ZCSR_ENGINE_DIR` and `ZCSR_UIM_DIR` to sibling checkouts; override them
-for another layout.
+Requirements: C17. This repository's own `cmake_minimum_required` is 3.16; the
+engine subproject it consumes declares 3.21, so an engine-consuming build needs
+CMake 3.21 or newer. The top level defaults `ZCSR_ENGINE_DIR` and `ZCSR_UIM_DIR`
+to sibling checkouts; override them for another layout.
+
+The exported `zcsr_task_scheduler`, `zcsr_frame_loop` and `zcsr_runtime_shell`
+targets depend only on the engine (and Threads). UIM is pulled in privately by
+the optional player and settings-page features; it is not part of the exported
+target interface.
 
 ```bat
 cmake -S . -B ..\..\build\zcsr\zcsr_runtime\main -G "Visual Studio 18 2026" -A x64
 cmake --build ..\..\build\zcsr\zcsr_runtime\main --config Release
 ctest --test-dir ..\..\build\zcsr\zcsr_runtime\main -C Release --output-on-failure
 ```
+
+### Linux headless / CI
+
+The CI workflow builds Release without a window or audio backend, the same way a
+headless Linux container or a CI job should:
+
+```bash
+cmake -S . -B /path/to/zcsr-runtime-build -DCMAKE_BUILD_TYPE=Release \
+  -DZCSR_LINUX_WINDOW_BACKEND=none -DZCSR_AUDIO_BACKEND=none
+cmake --build /path/to/zcsr-runtime-build --parallel
+ctest --test-dir /path/to/zcsr-runtime-build --output-on-failure
+```
+
+`ZCSR_LINUX_WINDOW_BACKEND` and `ZCSR_AUDIO_BACKEND` are engine cache options
+passed through to the engine subproject. `none` keeps the library and headless
+tests building without window or audio development packages; no GL window is
+created in that configuration.
 
 Settings page build:
 
@@ -108,6 +131,19 @@ Options:
   `zcsr_ui_page_manager` target on. Canonical target alias: `zcsr_page_manager`.
 - `ZCSR_ENGINE_DIR`, `ZCSR_UIM_DIR`: source directories for the two dependencies.
 
+## Environment variables
+
+The shell reads the following variables at startup. The two font/asset base
+variables are provided by the engine but affect the shell and player directly.
+
+| Variable | Default | Effect |
+| --- | --- | --- |
+| `ZCSR_SHELL_W`, `ZCSR_SHELL_H` | `1280` × `720` | Startup window client size in pixels. Both must be set and parse as decimal integers; accepted range is width 320–3840 and height 240–2160. An unset or invalid value keeps the default. |
+| `ZCSR_FONT_PX` | `16` × DPI scale, clamped to at least `8` | UI font pixel size; decimal integer in `1`–`512`. |
+| `ZCSR_LAYOUT_PATH` | `settings_layout.txt` (relative to the working directory) | Settings layout override file. Honored only by the settings-page build (`ZCSR_RUNTIME_WITH_SETTINGS_PAGE=ON`); a missing file keeps the formula layout. |
+| `ZCSR_FONT_TTF` | system font probe, then the built-in 8×8 font | Engine-provided path to a TTF loaded in place of the system font candidates. |
+| `ZCSR_ASSET_DIR` | process working directory | Engine-provided base directory used to resolve relative asset paths. |
+
 ## Release 1.0 test boundary
 
 测试由 CTest 提供，当前结果以 `ctest` 输出为准；这些测试验证 runtime host、
@@ -122,7 +158,10 @@ frame loop、scheduler、settings key routing 与 player 入口，不是性能�
   platform before a product relies on it.
 - The optional setting page is owned by the independent setting page container.
   Runtime owns the host window and loop, not setting page content.
-- Desktop integration covers Windows, Linux and macOS. Linux builds the player
+- Maintenance baseline: Windows 10+, macOS 15+, Linux 2026 current PC baseline
+  (the SteamOS PC baseline is the same). This repository's 1.0 desktop build
+  provides no Android backend; Android 13+ (API 33+) belongs to the ZCSR platform
+  baseline, not this desktop target. Linux builds the player
   at `${CMAKE_BINARY_DIR}/zcsr_player` for single-config generators and
   `${CMAKE_BINARY_DIR}/Debug/zcsr_player` for multi-config generators; Run uses
   the same CMake build that produced the editor and launches that executable.
