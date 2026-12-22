@@ -97,26 +97,21 @@ The canonical way to build a multi-repo checkout is the meta-repo entry script,
 run from the workspace root:
 
 ```sh
-python tools/zcsr_build.py --only runtime --build-root <build-root> --config Release
+python tools/zcsr_build.py --only runtime
 ```
 
 `--only` accepts `engine`, `UIM`, `runtime`, `editor`, `tools`, or `all`;
 `--build-root` and `--config` are optional. The script reads `components.json`
 for the fixed dependency order and defaults to an out-of-tree build under the
-system temporary directory.
+system temporary directory. On POSIX shells (Linux, macOS, Git Bash, MSYS2,
+WSL) the same entry can be reached through `sh tools/zcsr_build.sh --only
+runtime`; on Windows, run `python tools/zcsr_build.py` directly. The shell
+frontend does not add a second build path.
 
-### Standalone CMake
-
-Without that entry, the minimum standalone sequence is:
-
-```sh
-cmake -S . -B <build-root>/zcsr_runtime/<preset> -DCMAKE_BUILD_TYPE=Release
-cmake --build <build-root>/zcsr_runtime/<preset> --parallel
-ctest --test-dir <build-root>/zcsr_runtime/<preset> --output-on-failure
-```
-
-Build layout: `<build-root>/<repo>/<preset>`; the guard default `<build-root>`
-is `<checkout-parent>/build/zcsr`.
+A standalone configure points at the dependency source directories with
+`ZCSR_ENGINE_DIR` and `ZCSR_UIM_DIR` (defaults are sibling checkouts; see the
+dependency note above). The build layout is `<build-root>/<repo>/<preset>`; the
+guard default `<build-root>` is `<checkout-parent>/build/zcsr`.
 
 `ZCSR_LINUX_WINDOW_BACKEND=none` and `ZCSR_AUDIO_BACKEND=none` are engine cache
 options passed through to the engine subproject; they apply to Linux only.
@@ -163,24 +158,24 @@ player autoquit 用例在 headless Linux 配置下不注册。运行当前套件
   platform before a product relies on it.
 - The optional setting page is owned by the independent setting page container.
   Runtime owns the host window and loop, not setting page content.
-- Maintenance baseline: Windows 10+, macOS 15+, Linux 2026 current PC baseline
-  (the SteamOS PC baseline is the same). This repository's 1.0 desktop build
-  provides no Android backend; Android 13+ (API 33+) belongs to the ZCSR
-  platform baseline, not this desktop target. macOS source paths and the macOS
-  CI job are present; this change has not built or run on a real Mac from the
-  Windows side, and the first real macOS build verification runs in the macOS CI
-  job and on-device script after the next push. The baseline wording does not
-  claim macOS has already been verified here. Linux builds the player
+- Maintenance baseline: Windows 10+, macOS 15+, Android 13+ (API 33+),
+  Linux 2026 current PC baseline (the SteamOS PC baseline is the same). This
+  repository's 1.0 desktop target ships no Android backend; Android belongs to
+  the ZCSR platform baseline, not this desktop target. Per-system backends,
+  dependencies, verification evidence and unverified items are recorded in the
+  single matrix maintained in the engine repository:
+  `zero-coupling-signal-router/docs/PLATFORM_VERIFICATION.md`. This
+  repository's CI includes Linux and macOS jobs; a real build and run on each
+  system is evidenced by that CI job and on-device verification, not by the
+  Windows-side checkout. Linux builds the player
   at `${CMAKE_BINARY_DIR}/zcsr_player` for single-config generators and
   `${CMAKE_BINARY_DIR}/Debug/zcsr_player` for multi-config generators; the
   editor workspace may build and launch that player from its own build tree,
   but this does not make the player an editor product: a standalone runtime
   build never compiles the editor, and the player runs without it.
-  Runtime owns no Cocoa backend: the macOS window, renderer and input backends are
-  engine modules (`modules/platform/platform_cocoa.m`,
-  `modules/glrender/glrender_cocoa.m`, `modules/input/input_cocoa.m`,
-  `modules/inputext/inputext_cocoa.m`, `modules/audio/audio_cocoa.m`); runtime
-  and player reuse them through the engine targets.
+  Runtime owns no platform backend: window, renderer, input, input-ext and
+  audio backends are owned by the engine modules listed in the engine
+  repository; runtime and player reuse them through the engine targets.
 
 ## License
 

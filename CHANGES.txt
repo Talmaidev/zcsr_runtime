@@ -41,3 +41,7 @@ scope
 - player CMake registers the surface-opening autoquit tests only when a window
   backend is available; headless Linux builds with
   `ZCSR_LINUX_WINDOW_BACKEND=none` leave them unregistered
+- README: point platform verification at the engine
+  `docs/PLATFORM_VERIFICATION.md` single matrix, link the optional
+  `tools/zcsr_build.sh` POSIX frontend, and drop the duplicated standalone
+  command sequence
