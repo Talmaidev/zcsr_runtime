@@ -11,8 +11,9 @@ This README uses these words with exactly one meaning:
 
 - **runtime host**: the module that owns the one OS window, one surface, one
 input pump and one main loop.
-- **runtime module**: a unit hosted by the runtime host. The editor is a runtime
-  module; it is not a host.
+- **runtime module**: a unit hosted by the runtime host. The editor runs as a
+  runtime module; the runtime host and player are not editor products and do
+  not depend on the editor.
 - **window**: the one OS window owned by the runtime host.
 - **surface**: the drawable owned by the runtime host.
 - **setting page**: one group of setting rows.
@@ -90,43 +91,37 @@ targets depend only on the engine (and Threads). UIM is pulled in privately by
 the optional player and settings-page features; it is not part of the exported
 target interface.
 
-```bat
-cmake -S . -B ..\..\build\zcsr\zcsr_runtime\main -G "Visual Studio 18 2026" -A x64
-cmake --build ..\..\build\zcsr\zcsr_runtime\main --config Release
-ctest --test-dir ..\..\build\zcsr\zcsr_runtime\main -C Release --output-on-failure
+### Workspace build entry
+
+The canonical way to build a multi-repo checkout is the meta-repo entry script,
+run from the workspace root:
+
+```sh
+python tools/zcsr_build.py --only runtime --build-root <build-root> --config Release
 ```
 
-Build layout: `<build-root>/<repo>/<preset>`. The guard default `<build-root>` is
-`<checkout-parent>/build/zcsr`, so the default tree is
-`<checkout-parent>/build/zcsr/<repo>/<preset>`; `<repo>` is `zcsr_runtime` and
-`<preset>` is the build label (for example `main` or `settings`).
+`--only` accepts `engine`, `UIM`, `runtime`, `editor`, `tools`, or `all`;
+`--build-root` and `--config` are optional. The script reads `components.json`
+for the fixed dependency order and defaults to an out-of-tree build under the
+system temporary directory.
 
-### Linux headless / CI
+### Standalone CMake
 
-The CI workflow builds Release without a window or audio backend, the same way a
-headless Linux container or a CI job should:
+Without that entry, the minimum standalone sequence is:
 
-```bash
-cmake -S . -B /path/to/zcsr-runtime-build -DCMAKE_BUILD_TYPE=Release \
-  -DCMAKE_C_COMPILER=gcc \
-  -DZCSR_LINUX_WINDOW_BACKEND=none -DZCSR_AUDIO_BACKEND=none
-cmake --build /path/to/zcsr-runtime-build --parallel
-ctest --test-dir /path/to/zcsr-runtime-build --output-on-failure
+```sh
+cmake -S . -B <build-root>/zcsr_runtime/<preset> -DCMAKE_BUILD_TYPE=Release
+cmake --build <build-root>/zcsr_runtime/<preset> --parallel
+ctest --test-dir <build-root>/zcsr_runtime/<preset> --output-on-failure
 ```
 
-`ZCSR_LINUX_WINDOW_BACKEND` and `ZCSR_AUDIO_BACKEND` are engine cache options
-passed through to the engine subproject. `none` keeps the library and headless
-tests building without window or audio development packages; no GL window is
-created in that configuration.
+Build layout: `<build-root>/<repo>/<preset>`; the guard default `<build-root>`
+is `<checkout-parent>/build/zcsr`.
 
-Settings page build:
-
-```bat
-cmake -S . -B ..\..\build\zcsr\zcsr_runtime\settings -G "Visual Studio 18 2026" -A x64 ^
-  -DZCSR_RUNTIME_WITH_SETTINGS_PAGE=ON
-cmake --build ..\..\build\zcsr\zcsr_runtime\settings --config Release
-ctest --test-dir ..\..\build\zcsr\zcsr_runtime\settings -C Release --output-on-failure
-```
+`ZCSR_LINUX_WINDOW_BACKEND=none` and `ZCSR_AUDIO_BACKEND=none` are engine cache
+options passed through to the engine subproject; they apply to Linux only.
+`none` keeps the library and headless tests building without window or audio
+development packages; no GL window is created in that configuration.
 
 Options:
 
@@ -170,12 +165,17 @@ player autoquit 用例在 headless Linux 配置下不注册。运行当前套件
   Runtime owns the host window and loop, not setting page content.
 - Maintenance baseline: Windows 10+, macOS 15+, Linux 2026 current PC baseline
   (the SteamOS PC baseline is the same). This repository's 1.0 desktop build
-  provides no Android backend; Android 13+ (API 33+) belongs to the ZCSR platform
-  baseline, not this desktop target. Linux builds the player
+  provides no Android backend; Android 13+ (API 33+) belongs to the ZCSR
+  platform baseline, not this desktop target. macOS source paths and the macOS
+  CI job are present; this change has not built or run on a real Mac from the
+  Windows side, and the first real macOS build verification runs in the macOS CI
+  job and on-device script after the next push. The baseline wording does not
+  claim macOS has already been verified here. Linux builds the player
   at `${CMAKE_BINARY_DIR}/zcsr_player` for single-config generators and
   `${CMAKE_BINARY_DIR}/Debug/zcsr_player` for multi-config generators; the
-  editor's CMake Run entrypoint builds and launches that player from the editor's
-  own build tree, while a standalone runtime build never compiles the editor.
+  editor workspace may build and launch that player from its own build tree,
+  but this does not make the player an editor product: a standalone runtime
+  build never compiles the editor, and the player runs without it.
   Runtime owns no Cocoa backend: the macOS window, renderer and input backends are
   engine modules (`modules/platform/platform_cocoa.m`,
   `modules/glrender/glrender_cocoa.m`, `modules/input/input_cocoa.m`,

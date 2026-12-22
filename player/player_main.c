@@ -1,9 +1,11 @@
 /* player_main.c — standalone package player entry.
  *
  * The player target deliberately does not compile editor_app.cpp, Dear ImGui,
- * EditorKernel, or the editor page manager. A package built by the editor
- * copies this executable to player.exe; with no arguments it opens the
- * project.uireproj beside it.
+ * EditorKernel, or the editor page manager. The player is an independently
+ * runnable runtime component: an editor workspace may invoke it or launch it
+ * on demand from an editor build tree, but the player does not depend on the
+ * editor and exists and runs standalone. With no argument it opens
+ * project.uireproj, resolved relative to the process working directory.
  */
 #include <stdio.h>
 #include <string.h>

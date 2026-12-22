@@ -1,6 +1,6 @@
-# Continuous integration for zcsr_runtime: configure + build + CTest on Linux.
-# Runtime pulls the engine and UIM through their CMake targets; the repos are
-# checked out as sibling directories so the default CMake paths resolve.
+# Continuous integration for zcsr_runtime: configure + build + CTest on Linux
+# and macOS. Runtime pulls the engine and UIM through their CMake targets; the
+# repos are checked out as sibling directories so the default CMake paths resolve.
 name: ci
 
 on:
@@ -51,3 +51,35 @@ jobs:
 
       - name: CTest
         run: ctest --test-dir ${{ runner.temp }}/zcsr-runtime-build --output-on-failure
+
+  macos:
+    name: macOS (Clang, Release)
+    runs-on: macos-latest
+    steps:
+      - name: Check out engine
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ env.ZCSR_OWNER }}/zero-coupling-signal-router
+          path: zero-coupling-signal-router
+
+      - name: Check out UIM
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ env.ZCSR_OWNER }}/UIM
+          path: UIM
+
+      - name: Check out runtime
+        uses: actions/checkout@v4
+        with:
+          path: zcsr_runtime
+
+      - name: Configure (out-of-tree)
+        run: >-
+          cmake -S zcsr_runtime -B ${{ runner.temp }}/zcsr-runtime-macos-build
+          -DCMAKE_BUILD_TYPE=Release
+
+      - name: Build
+        run: cmake --build ${{ runner.temp }}/zcsr-runtime-macos-build --parallel
+
+      - name: CTest
+        run: ctest --test-dir ${{ runner.temp }}/zcsr-runtime-macos-build --output-on-failure
