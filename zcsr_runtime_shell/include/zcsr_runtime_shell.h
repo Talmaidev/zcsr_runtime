@@ -6,6 +6,9 @@
  * application itself (editor/player): its title becomes the OS window title and
  * the shell enters it directly. Multiple modules use the neutral home screen
  * with one button per module plus built-in SETTINGS and EXIT.
+ * 中文对照：zcsr_runtime_shell.h 是唯一 OS window / main-loop 所有者。window 所有权归这里，
+ * 绝不归 module。单 module 即应用本身（editor/player）：其标题成为 OS window 标题，shell 直接
+ * 进入它。多 module 使用中性 home screen，每个 module 一个按钮，另加内置 SETTINGS 和 EXIT。
  */
 #include "zcsr/gl_render.h"
 #include "zcsr/input.h"
@@ -19,34 +22,48 @@ extern "C" {
  * zcsr_runtime_shell does not own page content. If
  * ZCSR_RUNTIME_WITH_SETTINGS_PAGE is enabled, the shell may link the UIM
  * page manager and expose a settings overlay; otherwise the shell has no
- * page-manager dependency and the SETTINGS entry is absent. */
+ * page-manager dependency and the SETTINGS entry is absent.
+ * 中文对照：可选 settings/page-manager 所有权：zcsr_runtime_shell 不拥有 page 内容。启用
+ * ZCSR_RUNTIME_WITH_SETTINGS_PAGE 时，shell 可链接 UIM page manager 并暴露 settings overlay；
+ * 否则 shell 不依赖 page-manager，也没有 SETTINGS 入口。 */
 
 /* One pluggable test module = one big button on the home screen.
  * All callbacks may be NULL except frame. r is the shared renderer; cw/ch are
- * the current window client size (module must adapt, resize between frames). */
+ * the current window client size (module must adapt, resize between frames).
+ * 中文对照：一个可插拔 test module 对应 home screen 上的一个大按钮。除 frame 外所有回调可为
+ * NULL。r 是共享 renderer；cw/ch 是当前 window client size（module 必须适配，并在帧间响应
+ * resize）。 */
 typedef struct zcsr_runtime_shell_module {
-    const char* title;                                              /* button label */
-    void* user;                                                     /* module state */
-    bool (*init)(zcsr_gl_renderer* r, int cw, int ch, void* user);  /* lazy, once */
-    void (*shutdown)(zcsr_gl_renderer* r, void* user);              /* at app exit */
-    void (*frame)(zcsr_gl_renderer* r, int cw, int ch, void* user); /* one frame */
-    bool (*key)(int key, void* user);                /* key press; true = consumed */
+    const char* title;                                              /* button label. 中文：按钮标签 */
+    void* user;                                                     /* module state. 中文：module 状态 */
+    bool (*init)(zcsr_gl_renderer* r, int cw, int ch, void* user);  /* lazy, once. 中文：惰性初始化一次 */
+    void (*shutdown)(zcsr_gl_renderer* r, void* user);              /* at app exit. 中文：应用退出时 */
+    void (*frame)(zcsr_gl_renderer* r, int cw, int ch, void* user); /* one frame. 中文：一帧 */
+    bool (*key)(int key, void* user);                /* key press; true = consumed. 中文：按键；true = 已消费 */
     /* Optional pointer callback. pressed/released are this-frame button edges;
-     * buttons is the current mask. Called only while this module is active. */
+     * buttons is the current bitmask. Called only while this module is active.
+     * 中文：可选 pointer 回调。pressed/released 是本帧按钮边沿；buttons 是当前 bitmask。仅在
+     * 该 module 活动期间调用。 */
     void (*pointer)(int x, int y, uint32_t buttons, uint32_t pressed,
                     uint32_t released, void* user);
     /* Optional UTF-8 text produced by WM_CHAR/WM_IME_CHAR since the previous
      * frame. Editor chrome uses this for Inspector/text fields; player modules
-     * may ignore it. */
+     * may ignore it.
+     * 中文：可选 UTF-8 文本，来自上一帧之后的 WM_CHAR/WM_IME_CHAR。Editor chrome 用它处理
+     * Inspector/文本字段；player module 可忽略。 */
     void (*text)(const char* utf8, void* user);
     /* Optional close veto: false keeps the window open (e.g. unsaved edits).
-     * Called before the shell consumes the OS close request. */
+     * Called before the shell consumes the OS close request.
+     * 中文：可选关闭否决：false 保持 window 打开（例如存在未保存编辑）。在 shell 消费 OS close
+     * 请求之前调用。 */
     bool (*close_request)(void* user);
 } zcsr_runtime_shell_module;
 
 /* Boots window/renderer/inputs/settings, runs the single main loop until the
  * user exits, tears everything down. Returns the process exit code.
- * argv is forwarded so "autoquit" runs the headless self-test. */
+ * argv is forwarded so "autoquit" runs the headless self-test.
+ * 中文：启动 window/renderer/inputs/settings，运行唯一 main loop 直到用户退出，然后销毁所有
+ * 资源。返回进程退出码。argv 会透传，使 "autoquit" 可运行 headless 自检。 */
 int zcsr_runtime_shell_run(const zcsr_runtime_shell_module* modules, int module_count,
                      int argc, char** argv);
 
@@ -56,7 +73,11 @@ int zcsr_runtime_shell_run(const zcsr_runtime_shell_module* modules, int module_
  * second loop.
  *
  * Naming note: zcsr_window_game_run is the legacy name. It remains as a
- * compatibility call; new code uses the canonical name below. */
+ * compatibility call; new code uses the canonical name below.
+ * 中文对照：规范 runtime host 入口：一个 OS window、一个 surface、一个 input pump、一个 main
+ * loop。game module、player module 和 editor workspace module 都通过该函数进入；它不创建第二
+ * 个 window 或第二个 loop。命名说明：zcsr_window_game_run 是旧名，保留为兼容调用；新代码使用
+ * 下面的规范名。 */
 int zcsr_window_game_run(const zcsr_runtime_shell_module* modules, int module_count,
                          int argc, char** argv);
 

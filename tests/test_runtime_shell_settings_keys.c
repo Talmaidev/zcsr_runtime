@@ -5,6 +5,10 @@
  * zcsr_input_poll()/keyboard-routing branch in zcsr_window_game_run(). This
  * covers the shell's ZCSR_KEY_S / ZCSR_KEY_R / settings Esc/Tab/arrow routing,
  * not just zcsr_game_settings_handle_key() in isolation.
+ * 中文对照：settings overlay 的真实 shell-key routing 测试。合成按键通过
+ * zcsr_runtime_shell_inject_key() 排入 shell 的单一 zcsr_input ring，再由 zcsr_window_game_run()
+ * 中常规 zcsr_input_poll()/keyboard-routing 分支消费。覆盖 shell 的 ZCSR_KEY_S / ZCSR_KEY_R /
+ * settings Esc/Tab/arrow routing，而不只是孤立测试 zcsr_game_settings_handle_key()。
  */
 #include "zcsr_runtime_shell.h"
 #include "zcsr/input.h"
@@ -47,7 +51,8 @@ static bool dummy_key(int key, void* user) {
     last_module_key = (zcsr_keycode)key;
     ++module_key_count;
     /* The module consumes only SPACE; S/R/navigation must fall through to the
-     * shell settings overlay. */
+     * shell settings overlay.
+     * 中文：module 只消费 SPACE；S/R/导航键必须透传给 shell settings overlay。 */
     return key == ZCSR_KEY_SPACE;
 }
 

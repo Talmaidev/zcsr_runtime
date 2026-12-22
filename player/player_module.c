@@ -187,7 +187,9 @@ static bool player_node_click(UIM_ComponentManager *manager, uim_PageId *page,
                   &offset_y, NULL, NULL);
     player_world_pos(manager, current_root, &origin_x, &origin_y);
     /* 3D billboards live in page/world space, not local child space. Check them
-     * first with the shared bridge projector; 2D keeps its manual world walk. */
+     * first with the shared bridge projector; 2D keeps its manual world walk.
+     * 中文：3D billboard 位于 page/world space，不是 local child space；先用共享 bridge projector
+     * 检查，2D 仍走手动 world walk。 */
     {
         float page_x = (mx - offset_x) / (scale > 0.0f ? scale : 1.0f) + origin_x;
         float page_y = (my - offset_y) / (scale > 0.0f ? scale : 1.0f) + origin_y;
@@ -363,7 +365,9 @@ static bool player_module_init(zcsr_gl_renderer *r, int cw, int ch, void *user) 
     }
     /* Product layout pass: resolve authored anchors against the root viewport
      * before play snapshot. This mutates only the in-memory project copy; the
-     * player never saves it. Editor preview stays authoring-space. */
+     * player never saves it. Editor preview stays authoring-space.
+     * 中文：产品 layout pass：在 play snapshot 前根据 root viewport 解析 authored anchor。这只修改
+     * 内存中的 project 副本；player 永不保存它。Editor preview 保持 authoring-space。 */
     {
         uim_NodeInfo root_info;
         if (uim_node_get(m->manager, m->root, &root_info) == uim_OK &&
@@ -374,7 +378,7 @@ static bool player_module_init(zcsr_gl_renderer *r, int cw, int ch, void *user) 
         }
     }
     if (!zcsr_gl_font_default(r, 16, player_font_buf, sizeof(player_font_buf))) {
-        /* Keep built-in bitmap font. */
+        /* Keep built-in bitmap font. 中文：保留内置 bitmap font。 */
     }
     (void)uim_runtime_begin(m->manager, m->page);
     m->last_ns = zcsr_clock_now_ns();

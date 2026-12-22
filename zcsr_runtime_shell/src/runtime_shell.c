@@ -14,13 +14,22 @@
  *
  * Run with "autoquit" for the headless self-test (home -> module -> toggle ->
  * settings overlay -> close -> exit).
+ * 中文对照：zcsr_runtime_shell.c 是唯一 OS-window 和 main-loop 所有者。单 module 即应用本身
+ * （editor/player）：shell 直接进入该 module，并把其标题作为 OS window 标题；多 module 使用中性
+ * home screen，每个 module 一个按钮，另加 SETTINGS/EXIT。shell 拥有：普通 OS window（任务栏图标、
+ * 可 Alt-Tab、绝不置顶、鼠标光标可见；平台默认 surface 是置顶全屏 overlay，创建后立即切到
+ * WINDOWED）；唯一 main loop 和完整启动/销毁；settings overlay 机制，完全由 shell 内部管理：panel
+ * 渲染到离屏纹理（zcsr_gl_set_target），再按可调透明度（Interface tab）composite 回变暗后的 page。
+ * 用 "autoquit" 运行 headless 自检（home -> module -> toggle -> settings overlay -> close -> exit）。
  */
 #include "zcsr_runtime_shell.h"
 #include "zcsr_frame_loop.h"
 #include "zcsr_task_scheduler.h"
 #if defined(ZCSR_RUNTIME_WITH_SETTINGS_PAGE)
 /* Settings page has exactly one implementation: the UIM Page Manager settings
- * page. Runtime shell only compiles it when that optional block is selected. */
+ * page. Runtime shell only compiles it when that optional block is selected.
+ * 中文：settings page 只有一种实现：UIM Page Manager settings page。Runtime shell 仅在选中该
+ * 可选块时编译它。 */
 #include "zcsr_ui_page_manager/ui_game_settings.h"
 #endif
 #include "zcsr/audio_mix.h"
@@ -56,11 +65,13 @@ static void shell_sleep_ms(int ms) { usleep((useconds_t)(ms * 1000)); }
 #define SHELL_MAX_MODULES 4
 
 /* Offscreen texture cap for the settings panel (composite source). Windows larger
- * than this get a clamped panel. 1920x1080x4 = 8 MiB of zero-initialized BSS. */
+ * than this get a clamped panel. 1920x1080x4 = 8 MiB of zero-initialized BSS.
+ * 中文：settings panel 的离屏纹理上限（composite source）；超过此尺寸的 window 会得到钳制后的
+ * panel。1920x1080x4 = 8 MiB 零初始化 BSS。 */
 #define SHELL_PANEL_TEX_MAX_W 1920
 #define SHELL_PANEL_TEX_MAX_H 1080
 
-/* Shell visual identity: near-black + slate + amber (distinct from the settings panel). */
+/* Shell visual identity: near-black + slate + amber (distinct from the settings panel). 中文：Shell 视觉标识：近黑 + slate + amber，与 settings panel 区分。 */
 static const float SHELL_BG[4]     = { 0.020f, 0.022f, 0.030f, 1.0f };
 static const float SHELL_BTN[4]    = { 0.090f, 0.100f, 0.130f, 1.0f };
 static const float SHELL_BTN_HOV[4]= { 0.160f, 0.150f, 0.110f, 1.0f };
@@ -139,7 +150,7 @@ static const char* indev_opts[]  = { "Default", "Microphone", "Line In" };
 
 static zcsr_game_settings_item g_audio[A_COUNT];
 
-/* Interface tab: shell-owned look-and-feel of the settings overlay itself. */
+/* Interface tab: shell-owned look-and-feel of the settings overlay itself. 中文：Interface tab：settings overlay 自身由 shell 拥有的外观。 */
 enum {
     I_OPACITY = 0, /* settings panel composite opacity (%) */
     I_DIM,         /* background dim under the overlay (%) */
@@ -269,7 +280,9 @@ static void init_items(void) {
 /* ================================================================== */
 /* Renderer state lives in this static buffer; take the size from the engine
  * contract so the renderer growing past a guessed 8 MiB cannot silently turn
- * zcsr_gl_create into a NULL "no renderer" at startup. */
+ * zcsr_gl_create into a NULL "no renderer" at startup.
+ * 中文：renderer state 放在该静态缓冲；尺寸取自 engine contract，避免 renderer 增长超过猜测的
+ * 8 MiB 后，启动时静默把 zcsr_gl_create 变成 NULL "no renderer"。 */
 static unsigned char renderer_buf[ZCSR_GL_RENDERER_BYTES];
 static unsigned char input_buf[4 * 1024];
 static unsigned char inputext_buf[8 * 1024];
@@ -288,7 +301,9 @@ static zcsr_game_settings*          w_settings = NULL;
 #endif
 
 /* Mouse-position bridge for modules (read-only). Lets a module follow the cursor
- * without changing the zcsr_runtime_shell_module callback ABI. */
+ * without changing the zcsr_runtime_shell_module callback ABI.
+ * 中文：module 的鼠标位置桥（只读）。让 module 能跟随光标，而不改变
+ * zcsr_runtime_shell_module 回调 ABI。 */
 static int g_runtime_shell_mouse_x = 0;
 static int g_runtime_shell_mouse_y = 0;
 void zcsr_runtime_shell_get_mouse_position(int* x, int* y) {
@@ -309,7 +324,10 @@ zcsr_surface* zcsr_runtime_shell_surface(void) {
 /* The one DPI source for the shell: the platform surface (WM_DPICHANGED on
  * Win32, output scale on Wayland, density on Android), 1.0 at 96 DPI.
  * Layout (settings page), font pixel height and therefore hit-testing all
- * derive from this value; there is no hard-coded multiplier any more. */
+ * derive from this value; there is no hard-coded multiplier any more.
+ * 中文：shell 唯一 DPI 来源：platform surface（Win32 WM_DPICHANGED、Wayland output scale、
+ * Android density），96 DPI 时为 1.0。layout（settings page）、字体像素高度以及命中测试都由该值
+ * 派生；不再有硬编码倍率。 */
 static float runtime_dpi_scale(void) {
     float dpi = w_surface ? zcsr_surface_get_dpi_scale(w_surface) : 0.0f;
     if (!(dpi > 0.0f)) dpi = 1.0f;
@@ -342,7 +360,9 @@ void zcsr_runtime_shell_request_exit(void) {
 
 #if defined(ZCSR_RUNTIME_WITH_SETTINGS_PAGE)
 /* Offscreen composite source for the settings panel (opaque content; the adjustable
- * transparency happens at composite time via sprite color alpha). */
+ * transparency happens at composite time via sprite color alpha).
+ * 中文：settings panel 的离屏 composite source（不透明内容；可调透明度在 composite 时通过
+ * sprite color alpha 完成）。 */
 static zcsr_gl_texture w_panel_tex = 0;
 static int w_panel_tex_w = 0;
 static int w_panel_tex_h = 0;
@@ -401,7 +421,9 @@ static bool w_autoquit = false;
 static int  w_frame = 0;
 
 /* Settings overlay geometry: panel occupies the main window (margins), clamped to
- * the offscreen texture cap. Same layout everywhere (render, mouse, resize). */
+ * the offscreen texture cap. Same layout everywhere (render, mouse, resize).
+ * 中文：settings overlay geometry：panel 占用主 window（留边距），并钳制到离屏纹理上限。render、
+ * mouse、resize 各处使用同一 layout。 */
 #if defined(ZCSR_RUNTIME_WITH_SETTINGS_PAGE)
 static void layout_settings_overlay(int* px, int* py, int* pw, int* ph) {
     int w = w_cw - 80;
@@ -417,7 +439,7 @@ static void layout_settings_overlay(int* px, int* py, int* pw, int* ph) {
 }
 #endif
 
-/* Home-screen big buttons: modules, then optional SETTINGS, then EXIT. */
+/* Home-screen big buttons: modules, then optional SETTINGS, then EXIT. 中文：Home screen 大按钮：先 module，再可选 SETTINGS，最后 EXIT。 */
 #if defined(ZCSR_RUNTIME_WITH_SETTINGS_PAGE)
 static int home_button_count(void) { return w_module_count + 2; }
 #else
@@ -437,7 +459,7 @@ static bool point_in_rect(int px, int py, float x, float y, float bw, float bh) 
     return fx >= x && fx <= x + bw && fy >= y && fy <= y + bh;
 }
 
-/* Back button shown while a module page is active. */
+/* Back button shown while a module page is active. 中文：module page 活动时显示返回按钮。 */
 static void home_back_rect(float* x, float* y, float* bw, float* bh) {
     *x = 12.0f;
     *y = 10.0f;
@@ -543,7 +565,7 @@ static void reset_defaults(void) {
     zcsr_log_write(ZCSR_LOG_LEVEL_INFO, "shell", "[reset] defaults restored\n");
 }
 
-/* Makes sure the offscreen panel texture exists at the overlay layout size. */
+/* Makes sure the offscreen panel texture exists at the overlay layout size. 中文：确保离屏 panel texture 按 overlay layout 尺寸存在。 */
 static void panel_tex_ensure(void) {
     int px, py, pw, ph;
     layout_settings_overlay(&px, &py, &pw, &ph);
@@ -612,7 +634,7 @@ static void draw_button(zcsr_gl_renderer* r, float x, float y, float bw, float b
                       hovered ? SHELL_BTN_HOV[0] : SHELL_BTN[0],
                       hovered ? SHELL_BTN_HOV[1] : SHELL_BTN[1],
                       hovered ? SHELL_BTN_HOV[2] : SHELL_BTN[2], 1.0f);
-    /* accent stripe on the left edge */
+    /* accent stripe on the left edge. 中文：左边缘 accent stripe。 */
     zcsr_gl_fill_rect(r, x, y, 6.0f, bh,
                       SHELL_ACCENT[0], SHELL_ACCENT[1], SHELL_ACCENT[2], hovered ? 1.0f : 0.65f);
     zcsr_gl_draw_text(r, text, x + 26.0f, y + bh * 0.5f - 8.0f, 2.0f,
@@ -674,7 +696,10 @@ static void render_module_chrome(zcsr_gl_renderer* r, int mx, int my, int module
  * queue is one batch, so the page is flushed to the window FIRST; the panel is then
  * drawn into the offscreen texture (queue is empty at that point), and finally the
  * dim layer + composite sprite are queued for the caller's final flush. All public
- * renderer APIs, all shell-internal. */
+ * renderer APIs, all shell-internal.
+ * 中文：在已入队的 page content 之上渲染 settings overlay。sprite queue 是一批，所以 page 先
+ * flush 到 window；然后 panel 画进离屏纹理（此时队列为空）；最后 dim layer + composite sprite 排入
+ * 调用方最终 flush。所有公开 renderer API 都由 shell 内部使用。 */
 #if defined(ZCSR_RUNTIME_WITH_SETTINGS_PAGE)
 static void render_settings_overlay(zcsr_gl_renderer* r) {
     int px, py, pw, ph;
@@ -704,14 +729,14 @@ static void render_settings_overlay(zcsr_gl_renderer* r) {
         return;
     }
 
-    /* 1) page content -> window */
+    /* 1) page content -> window. 中文：1) page content -> window */
     zcsr_gl_flush(r);
 
-    /* 2) dim layer over the page -> window */
+    /* 2) dim layer over the page -> window. 中文：2) page 上的 dim layer -> window */
     zcsr_gl_fill_rect(r, 0.0f, 0.0f, (float)w_cw, (float)w_ch, 0.0f, 0.0f, 0.0f, dim);
     zcsr_gl_flush(r);
 
-    /* 3) panel -> offscreen texture (rendered from (0,0,pw,ph); queue is empty here) */
+    /* 3) panel -> offscreen texture (rendered from (0,0,pw,ph); queue is empty here). 中文：3) panel -> 离屏纹理（从 (0,0,pw,ph) 渲染；此处队列为空） */
     zcsr_game_settings_set_bounds(w_settings, 0, 0, pw, ph);
     zcsr_gl_set_target(r, w_panel_tex);
     zcsr_gl_fill_rect(r, 0.0f, 0.0f, (float)pw, (float)ph, 0.0f, 0.0f, 0.0f, 1.0f);
@@ -722,7 +747,10 @@ static void render_settings_overlay(zcsr_gl_renderer* r) {
     /* 4) composite at the adjustable opacity (queued; caller flushes).
      * FBO round-trip flip: the panel was rendered into the texture with the
      * renderer's y-down projection, so the image's TOP row sits at texture v=1
-     * while a sprite quad samples its top edge at v0 — flip v to draw upright. */
+     * while a sprite quad samples its top edge at v0 — flip v to draw upright.
+     * 中文：4) 按可调透明度 composite（已入队，由调用方 flush）。FBO 往返翻转：panel 以 renderer 的
+     * y-down projection 画进纹理，图像顶行位于 texture v=1，而 sprite quad 从 v0 采样顶边；翻转
+     * v 才能 upright。 */
     zcsr_gl_queue_atlas_sprite(r, w_panel_tex,
                                (float)px, (float)py, (float)pw, (float)ph,
                                0.0f, 1.0f, 1.0f, 0.0f,
@@ -776,7 +804,9 @@ zcsr_game_settings* zcsr_runtime_shell_settings_create(void* buf, size_t bytes,
 #else
 /* No page manager: the shell owns no settings page and exposes no SETTINGS
  * entry. Runtime remains fully usable; a developer can supply their own page
- * manager module later without changing shell core. */
+ * manager module later without changing shell core.
+ * 中文：没有 page manager：shell 不拥有 settings page，也不暴露 SETTINGS 入口。Runtime 仍可完整
+ * 使用；开发者之后可提供自己的 page manager module，而不改变 shell core。 */
 static void open_settings_overlay(void) {}
 static void close_settings(bool apply) { (void)apply; }
 static void render_settings_overlay(zcsr_gl_renderer* r) { (void)r; }
@@ -808,7 +838,9 @@ int zcsr_runtime_shell_run(const zcsr_runtime_shell_module* modules, int module_
     w_module_count = module_count;
     /* Optional host-provided startup resolution. The renderer's offscreen frame
      * is sized from the surface at zcsr_gl_create(), so the size has to be in
-     * place before that call; a later surface resize does not resize the FBO. */
+     * place before that call; a later surface resize does not resize the FBO.
+     * 中文：可选 host 提供的启动分辨率。renderer 离屏 frame 在 zcsr_gl_create() 时按 surface 确定
+     * 尺寸，所以尺寸必须在该调用前就位；之后 surface resize 不会调整 FBO。 */
     {
         int shell_w = SHELL_W;
         int shell_h = SHELL_H;
@@ -829,7 +861,9 @@ int zcsr_runtime_shell_run(const zcsr_runtime_shell_module* modules, int module_
         w_startup_h = shell_h;
     }
     /* A single module is the application itself (editor/player): use its name
-     * as the OS title. Multi-module shells keep the neutral test-host title. */
+     * as the OS title. Multi-module shells keep the neutral test-host title.
+     * 中文：单 module 即应用本身（editor/player）：用其名称作为 OS title。多 module shell 保留中性
+     * test-host 标题。 */
     if (module_count == 1 && modules && modules[0].title && modules[0].title[0])
         shell_title = modules[0].title;
     w_frame_host.renderer = NULL;
@@ -882,7 +916,9 @@ int zcsr_runtime_shell_run(const zcsr_runtime_shell_module* modules, int module_
 
     /* The platform default is a topmost fullscreen overlay (no taskbar, no Alt-Tab,
      * cursor feels lost). Switch to a NORMAL window immediately: taskbar icon,
-     * Alt-Tab switchable, never topmost, visible mouse cursor. */
+     * Alt-Tab switchable, never topmost, visible mouse cursor.
+     * 中文：platform 默认是置顶全屏 overlay（无任务栏、无 Alt-Tab、光标容易找不到）。立即切换到
+     * NORMAL window：任务栏图标、可 Alt-Tab、绝不置顶、鼠标光标可见。 */
     if (!zcsr_surface_set_mode(w_surface, ZCSR_WINDOW_WINDOWED)) {
         zcsr_log_write(ZCSR_LOG_LEVEL_ERROR, "shell", "WARN: windowed mode switch failed\n");
     }
@@ -977,7 +1013,10 @@ int zcsr_runtime_shell_run(const zcsr_runtime_shell_module* modules, int module_
         /* Deliver UTF-8 text produced by WM_CHAR/WM_IME_CHAR (or the platform
          * equivalent) to the active module. Keyboard events carrying text are
          * deliberately excluded from the key callback path above; without this
-         * drain an editor's text fields never receive typed characters. */
+         * drain an editor's text fields never receive typed characters.
+         * 中文：把 WM_CHAR/WM_IME_CHAR（或平台等价物）产生的 UTF-8 文本传给活动 module。携带文本的
+         * 键盘事件刻意排除在上面的 key callback 之外；没有这个 drain，editor 文本字段永远收不到输入
+         * 字符。 */
         {
             char text[256];
             size_t text_n = zcsr_input_ext_take_text(w_inputext, text,
@@ -1168,7 +1207,9 @@ int zcsr_runtime_shell_run(const zcsr_runtime_shell_module* modules, int module_
             render_home(w_renderer, mst.x, mst.y);
         } else {
             /* Module lifecycle/frame is owned by zcsr_frame_loop, not by shell
-             * branches. The host context is only the current renderer/client size. */
+             * branches. The host context is only the current renderer/client size.
+             * 中文：module lifecycle/frame 归 zcsr_frame_loop，不归 shell 分支。host context 只是当前
+             * renderer/client size。 */
             {
                 uint64_t now_ns = zcsr_clock_now_ns();
                 double dt = (double)(now_ns - frame_start_ns) / 1000000000.0;
@@ -1214,7 +1255,7 @@ int zcsr_runtime_shell_run(const zcsr_runtime_shell_module* modules, int module_
             frame_start_ns = zcsr_clock_now_ns();
         }
 #else
-        /* No settings page: leave pacing to vsync; no hidden fixed-rate sleep. */
+        /* No settings page: leave pacing to vsync; no hidden fixed-rate sleep. 中文：无 settings page：节奏交给 vsync，不使用隐藏的固定速率 sleep。 */
         frame_start_ns = zcsr_clock_now_ns();
 #endif
         ++w_frame;

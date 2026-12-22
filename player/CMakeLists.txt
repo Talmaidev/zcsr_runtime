@@ -5,6 +5,8 @@ include(GNUInstallDirs)
 
 # Standalone game runtime. It consumes UIM project/page rendering and the
 # native runtime host; it never compiles editor chrome, ImGui, or EditorKernel.
+# 中文：独立游戏 runtime。它消费 UIM project/page rendering 和 native runtime host；绝不编译 editor
+# chrome、ImGui 或 EditorKernel。
 add_executable(zcsr_player
     player_main.c
     player_module.c)
@@ -52,6 +54,9 @@ endif()
 # (Linux/macOS Makefiles/Ninja) keep it at the build root. Do not hard-code
 # Debug/Release: a fixed config path breaks the Linux single-config output
 # location.
+# 中文：把 player 放在 build root。multi-config generator 会自动追加 per-config 子目录；single-config
+# generator（Linux/macOS Makefiles/Ninja）保持在 build root。不要硬编码 Debug/Release：固定 config
+# filesystem path 会破坏 Linux single-config 输出位置。
 set_target_properties(zcsr_player PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}")
 
@@ -60,6 +65,8 @@ install(TARGETS zcsr_player RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
 # The player tests open a real window shell surface; a headless Linux build
 # (ZCSR_LINUX_WINDOW_BACKEND=none, as used by CI) has no surface to open,
 # so only register them when a window backend is available.
+# 中文：player 测试打开真实 window shell surface；headless Linux 构建（CI 使用
+# ZCSR_LINUX_WINDOW_BACKEND=none）没有可打开的 surface，因此仅在 window backend 可用时注册。
 set(_zcsr_player_has_surface TRUE)
 if(UNIX AND NOT APPLE AND ZCSR_LINUX_WINDOW_BACKEND STREQUAL "none")
   set(_zcsr_player_has_surface FALSE)
@@ -74,8 +81,10 @@ if(_zcsr_player_has_surface)
       LABELS "module;player;fast"
       RESOURCE_LOCK zcsr_gui_display)
 
-  # Container path: UIM extracts the project section, the player decodes the
-  # embedded scene with zcsr_scene_io and submits it before the UI page.
+  # Container decode pipeline: UIM extracts the project section, the player decodes
+  # the embedded scene with zcsr_scene_io and submits it before the UI page.
+  # 中文：容器 decode pipeline：UIM 提取 project section，player 用 zcsr_scene_io decode 内嵌 scene，
+  # 并在 UI page 之前提交它。
   add_test(NAME zcsr_player_scene_autoquit
            COMMAND zcsr_player --play
                    "${CMAKE_CURRENT_SOURCE_DIR}/../tests/fixtures/scene_demo.uiproj"

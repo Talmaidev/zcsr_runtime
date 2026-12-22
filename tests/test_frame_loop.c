@@ -53,7 +53,7 @@ int main(void) {
     zcsr_frame_loop_set_active(loop, 0);
     if (!zcsr_frame_loop_tick(loop, &host, 1.0 / 60.0)) return 3;
     if (host.init_count != 2 || host.tick_count != 2) return 4;
-    /* Switching active must not re-init and must keep the service ticking. */
+    /* Switching active must not re-init and must keep the service ticking. 中文：切换活动 module 不得重新初始化，且 service 必须继续 tick。 */
     zcsr_frame_loop_set_active(loop, -1);
     if (!zcsr_frame_loop_tick(loop, &host, 1.0 / 60.0)) return 5;
     if (host.tick_count != 3) return 6;

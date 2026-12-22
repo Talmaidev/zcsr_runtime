@@ -129,7 +129,7 @@ bool zcsr_frame_loop_tick(zcsr_frame_loop* loop, void* host, double elapsed_seco
     if (loop->fixed_step > 0.0) {
         size_t steps = 0u;
         loop->accumulator += elapsed_seconds;
-        /* Avoid runaway catch-up after a debugger pause. */
+        /* Avoid runaway catch-up after a debugger pause. 中文：避免调试器暂停后追赶过多帧。 */
         if (loop->accumulator > loop->fixed_step * 8.0)
             loop->accumulator = loop->fixed_step * 8.0;
         while (loop->accumulator >= loop->fixed_step && steps < 8u) {

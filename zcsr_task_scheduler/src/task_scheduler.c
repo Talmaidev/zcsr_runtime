@@ -239,7 +239,7 @@ void zcsr_task_scheduler_parallel_for(zcsr_task_scheduler* s,
         for (i = begin; i < end; ++i) fn(user, i);
         return;
     }
-    /* Bounded chunks: never enqueue more chunks than the queue can hold. */
+    /* Bounded chunks: never enqueue more chunks than the queue can hold. 中文：分块数量有界：入队块数绝不超过队列容量。 */
     {
         int total = end - begin;
         int chunks = (total + grain - 1) / grain;

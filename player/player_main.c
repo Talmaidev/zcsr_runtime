@@ -6,6 +6,10 @@
  * on demand from an editor build tree, but the player does not depend on the
  * editor and exists and runs standalone. With no argument it opens
  * project.uireproj, resolved relative to the process working directory.
+ * 中文对照：player_main.c 是独立 package player 入口。player target 刻意不编译 editor_app.cpp、
+ * Dear ImGui、EditorKernel 或 editor page manager。player 是可独立运行的 runtime component：editor
+ * workspace 可调用它，或从 editor build tree 按需启动，但 player 不依赖 editor，可独立存在和运行。
+ * 无参数时打开 project.uireproj，相对进程 working directory 解析。
  */
 #include <stdio.h>
 #include <string.h>
@@ -17,7 +21,7 @@
 extern int zcsr_player_main(int argc, char **argv);
 
 #if defined(_WIN32)
-/* Hide only the console this process owns; inherited terminals stay visible. */
+/* Hide only the console this process owns; inherited terminals stay visible. 中文：只隐藏本进程独占的 console；继承来的终端保持可见。 */
 static void player_hide_own_console(void) {
     DWORD owners[8];
     DWORD count;

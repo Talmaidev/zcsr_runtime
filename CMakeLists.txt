@@ -8,6 +8,11 @@ cmake_minimum_required(VERSION 3.16)
 # Build layout: <build-root>/<repo>/<preset>. The guard default <build-root>
 # is <checkout-parent>/build/zcsr, so the default tree is
 # <checkout-parent>/build/zcsr/<repo>/<preset>.
+# 中文对照：硬性守卫：build tree 必须位于 source tree 之外。与 zero-coupling-signal-router 相同的
+# layout guard；兼容 CMake 3.16（file(TO_CMAKE_PATH)，不用 cmake_path）：configure 时拒绝
+# in-source/in-repo build 目录，使 source tree 不混入 build output。Build layout 为
+# <build-root>/<repo>/<preset>；守卫默认 <build-root> 是 <checkout-parent>/build/zcsr，默认树为
+# <checkout-parent>/build/zcsr/<repo>/<preset>.
 if(CMAKE_BINARY_DIR)
   file(TO_CMAKE_PATH "${CMAKE_SOURCE_DIR}" _zcsr_guard_src)
   file(TO_CMAKE_PATH "${CMAKE_BINARY_DIR}" _zcsr_guard_bin)
@@ -76,6 +81,8 @@ endif()
 
 # Runtime is an engine-family library, not part of zcsr core.
 # Point these at the real repos; defaults use the engine repo root.
+# 中文：Runtime 是 engine-family library，不是 zcsr core 的一部分。把这些指向真实仓库；默认使用
+# engine repo root。
 set(ZCSR_ENGINE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../zero-coupling-signal-router" CACHE PATH "zcsr engine repo")
 set(ZCSR_UIM_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../UIM" CACHE PATH "UIM repo")
 
@@ -93,6 +100,8 @@ if(ZCSR_RUNTIME_BUILD_PLAYER OR ZCSR_RUNTIME_WITH_SETTINGS_PAGE)
     # Page manager is only built when this runtime explicitly opts into the
     # settings page. Runtime's default configuration has no page manager source
     # in its build graph at all unless a parent build requested it.
+    # 中文：仅当 runtime 显式选择 settings page 时才构建 page manager。runtime 默认配置的 build graph
+    # 中完全没有 page manager source，除非父构建请求它。
     if(ZCSR_RUNTIME_WITH_SETTINGS_PAGE)
       set(ZCSR_UIM_WITH_PAGE_MANAGER ON
           CACHE BOOL "Build the optional UIM page manager target" FORCE)
@@ -152,6 +161,8 @@ set_tests_properties(zcsr_runtime_shell_autoquit PROPERTIES TIMEOUT 30
 if(ZCSR_RUNTIME_WITH_SETTINGS_PAGE)
   # Shell-level settings keyboard routing: S/R/Esc/Tab/arrows are queued into
   # the shell's zcsr_input ring, not passed directly to the page handler.
+  # 中文：shell 级 settings keyboard routing：S/R/Esc/Tab/箭头排入 shell 的 zcsr_input ring，不直接
+  # 传给 page handler。
   add_executable(zcsr_runtime_shell_settings_keys_test tests/test_runtime_shell_settings_keys.c)
   target_compile_definitions(zcsr_runtime_shell_settings_keys_test PRIVATE
       ZCSR_RUNTIME_WITH_SETTINGS_PAGE=1)
