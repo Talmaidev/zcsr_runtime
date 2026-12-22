@@ -106,7 +106,7 @@ for the fixed dependency order and defaults to an out-of-tree build under the
 system temporary directory. On POSIX shells (Linux, macOS, Git Bash, MSYS2,
 WSL) the same entry can be reached through `sh tools/zcsr_build.sh --only
 runtime`; on Windows, run `python tools/zcsr_build.py` directly. The shell
-frontend does not add a second build path.
+frontend does not add a second build entry point.
 
 A standalone configure points at the dependency source directories with
 `ZCSR_ENGINE_DIR` and `ZCSR_UIM_DIR` (defaults are sibling checkouts; see the
