@@ -16,7 +16,7 @@ scope
 - DPI single source: settings text_scale, item_height and the default font
   pixel size now derive from zcsr_surface_get_dpi_scale(); the hard-coded
   text_scale 1.4 and the 16 px font constant are gone (96 DPI = 1.0)
-- pointer positions stay in device pixels, the same space the scaled layout
+- pointer positions stay in device pixels, the same layout coordinate space the scaled layout
   uses, so hit testing is not double-scaled
 
 2026-12-02
@@ -26,21 +26,21 @@ scope
 
 2026-12-18
 - player links the engine's zcsr_camera_3d_ortho camera module; legacy camera
-  targets and the dormant engine integration testmain slice are removed
+  CMake targets and the dormant engine integration testmain slice are removed
 
 2026-12-21
 - add a Linux CI workflow (configure + build + CTest, headless; sibling engine/UIM checkouts)
 
 2026-12-22
 - the exported runtime package no longer declares an unconditional UIM
-  dependency; the exported scheduler, frame-loop and shell targets depend only
+  dependency; the exported scheduler, frame-loop and shell CMake targets depend only
   on the engine and Threads. UIM remains private to the player and the optional
   settings-page features
 - the home screen subtitle uses the runtime-host product title instead of the
   skeleton placeholder label
 - docs/comments: finish bilingual source-comment pairs and migrate build-entry
   references to the POSIX sh frontend
-- player CMake registers the surface-opening autoquit tests only when a window
+- player CMake registers the autoquit tests that open a native window surface only when a window
   backend is available; headless Linux builds with
   `ZCSR_LINUX_WINDOW_BACKEND=none` leave them unregistered
 - README: point platform verification at the engine

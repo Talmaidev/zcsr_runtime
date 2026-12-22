@@ -2,20 +2,20 @@
 
 Version: 1.0.0 (internal). The `main` branch is the canonical history; no release tag is currently published.
 
-Runtime is the **runtime host**: the single OS-window, surface, input-pump and
+Runtime is the **runtime host**: the single OS-window, native window surface, input-pump and
 main-loop owner for ZCSR products. It links the engine and, when the product
-needs it, UIM. A runtime module does not create a second window, surface,
+needs it, UIM. A runtime module does not create a second window, native window surface,
 renderer or input pump.
 
 This README uses these words with exactly one meaning:
 
-- **runtime host**: the module that owns the one OS window, one surface, one
+- **runtime host**: the module that owns the one OS window, one native window surface, one
 input pump and one main loop.
 - **runtime module**: a unit hosted by the runtime host. The editor runs as a
   runtime module; the runtime host and player are not editor products and do
   not depend on the editor.
 - **window**: the one OS window owned by the runtime host.
-- **surface**: the drawable owned by the runtime host.
+- **native window surface** (`zcsr_surface`): the drawable owned by the runtime host.
 - **setting page**: one group of setting rows.
 - **setting page container**: the independent owner of setting page instances.
   It stores page identity and visibility. It is not a general page stack and it
@@ -31,9 +31,9 @@ API details belong in a module's header comments (and, if a repo adds one,
 | --- | --- | --- |
 | `zcsr_frame_loop/` | Frame iteration, lazy module init/tick/shutdown, service ordering, optional fixed step (at most 8 substeps per call). | `zcsr_frame_loop.h` |
 | `zcsr_task_scheduler/` | Generic worker pool. Non-blocking submit, blocking wait, `parallel_for` with inline fallback if scheduling fails. No render/UI/file knowledge. | `zcsr_task_scheduler.h` |
-| `zcsr_runtime_shell/` | The only window/main-loop owner. Hosts a module table, keyboard/pointer/close routing, optional settings overlay, shared surface/renderer and task pool. | `zcsr_runtime_shell.h` |
+| `zcsr_runtime_shell/` | The only window/main-loop owner. Hosts a module table, keyboard/pointer/close routing, optional settings overlay, shared native window surface/renderer and task pool. | `zcsr_runtime_shell.h` |
 | `player/` | Standalone `zcsr_player` executable. Loads a UIM project and renders pages through UIM; it never compiles editor chrome or ImGui. With no argument it uses the default `project.uireproj` name; a `.uiproj` scene fixture can also be loaded through `--play`. The checked fixtures are `tests/fixtures/rule_demo.uireproj` and `tests/fixtures/scene_demo.uiproj`. | `zcsr_player --play <project.uireproj|project.uiproj>` |
-| `tests/` | Runtime-level frame-loop and shell tests; player autoquit cases use a window surface and follow the registration condition below. | CTest |
+| `tests/` | Runtime-level frame-loop and shell tests; player autoquit cases use a native window surface and follow the registration condition below. | CTest |
 
 ### Frame loop
 
@@ -64,7 +64,7 @@ fails. The shell creates one pool and exposes it through
 `zcsr_window_game_run(...)` is the legacy compatibility name. `argv` is forwarded
 so `autoquit` can run headless self-tests. A module supplies optional `init`,
 `frame`, `shutdown`, `key`, `pointer`, `text` and `close_request` callbacks. The
-shell owns the shared `zcsr_surface` and renderer; read them with
+shell owns the shared `zcsr_surface` (native window surface) and renderer; read them with
 `zcsr_runtime_shell_surface()` only while the shell is running.
 `close_request` is consulted before the shell accepts an OS close request; false
 keeps the window open. `zcsr_runtime_shell_inject_key()` queues a key into the
@@ -76,7 +76,7 @@ handled its own unsaved-work confirmation.
 overlay and its read-only test hooks. The default is `OFF`, so the default build
 has no setting-page dependency and no SETTINGS entry. When the option is ON, the
 top level forces `ZCSR_UIM_WITH_PAGE_MANAGER=ON` so a reused CMake cache cannot
-silently omit the page-manager target. The real CMake target is
+silently omit the page-manager CMake target. The real CMake target is
 `zcsr_ui_page_manager`; `zcsr_page_manager` is a compatibility alias.
 
 ## Build
@@ -87,9 +87,9 @@ CMake 3.21 or newer. The top level defaults `ZCSR_ENGINE_DIR` and `ZCSR_UIM_DIR`
 to sibling checkouts; override them for another layout.
 
 The exported `zcsr_task_scheduler`, `zcsr_frame_loop` and `zcsr_runtime_shell`
-targets depend only on the engine (and Threads). UIM is pulled in privately by
+CMake targets depend only on the engine (and Threads). UIM is pulled in privately by
 the optional player and settings-page features; it is not part of the exported
-target interface.
+CMake target interface.
 
 ### Workspace build entry
 
@@ -120,12 +120,12 @@ development packages; no GL window is created in that configuration.
 Options:
 
 - `ZCSR_RUNTIME_BUILD_PLAYER=ON` (default): builds `zcsr_player`; requires UIM.
-  The player autoquit CTest cases open a window surface: they register when a
+  The player autoquit CTest cases open a native window surface: they register when a
   window backend is available, and are left unregistered when
   `ZCSR_LINUX_WINDOW_BACKEND=none`.
 - `ZCSR_RUNTIME_WITH_SETTINGS_PAGE=OFF` (default): no setting page container;
   `ON` adds the settings overlay and forces the UIM `zcsr_ui_page_manager`
-  target on; `zcsr_page_manager` is its compatibility alias.
+  CMake target on; `zcsr_page_manager` is its compatibility alias.
 - `ZCSR_ENGINE_DIR`, `ZCSR_UIM_DIR`: source directories for the two dependencies.
 
 ## Environment variables
@@ -159,8 +159,8 @@ player autoquit 用例在 headless Linux 配置下不注册。运行当前套件
   Runtime owns the host window and loop, not setting page content.
 - Maintenance baseline: Windows 10+, macOS 15+, Android 13+ (API 33+),
   Linux 2026 current PC baseline (the SteamOS PC baseline is the same). This
-  repository's 1.0 desktop target ships no Android backend; Android belongs to
-  the ZCSR platform baseline, not this desktop target. Per-system backends,
+  repository's 1.0 desktop delivery target ships no Android backend; Android belongs to
+  the ZCSR platform baseline, not this desktop delivery target. Per-system backends,
   dependencies, verification evidence and unverified items are recorded in the
   single matrix maintained in the engine repository:
   `zero-coupling-signal-router/docs/PLATFORM_VERIFICATION.md`. This
@@ -174,7 +174,7 @@ player autoquit 用例在 headless Linux 配置下不注册。运行当前套件
   build never compiles the editor, and the player runs without it.
   Runtime owns no platform backend: window, renderer, input, input-ext and
   audio backends are owned by the engine modules listed in the engine
-  repository; runtime and player reuse them through the engine targets.
+  repository; runtime and player reuse them through the engine CMake targets.
 
 ## License
 

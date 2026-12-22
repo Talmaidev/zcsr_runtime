@@ -67,14 +67,14 @@ typedef struct zcsr_runtime_shell_module {
 int zcsr_runtime_shell_run(const zcsr_runtime_shell_module* modules, int module_count,
                      int argc, char** argv);
 
-/* Canonical runtime host entry: one OS window, one surface, one input pump,
+/* Canonical runtime host entry: one OS window, one native window surface, one input pump,
  * one main loop. Game modules, player modules and the editor workspace module
  * all enter through this function. It does not create a second window or a
  * second loop.
  *
  * Naming note: zcsr_window_game_run is the legacy name. It remains as a
  * compatibility call; new code uses the canonical name below.
- * 中文对照：规范 runtime host 入口：一个 OS window、一个 surface、一个 input pump、一个 main
+ * 中文对照：规范 runtime host 入口：一个 OS window、一个 native window surface、一个 input pump、一个 main
  * loop。game module、player module 和 editor workspace module 都通过该函数进入；它不创建第二
  * 个 window 或第二个 loop。命名说明：zcsr_window_game_run 是旧名，保留为兼容调用；新代码使用
  * 下面的规范名。 */
@@ -94,9 +94,9 @@ void zcsr_runtime_shell_set_mouse_position(int x, int y);
 void zcsr_runtime_shell_get_mouse_position(int* x, int* y);
 
 /* Modules share the shell's own window/renderer; a second OS window is not
- * created. The surface is valid only while the shell runs and may be read
+ * created. The native window surface is valid only while the shell runs and may be read
  * inside module init/frame/shutdown.
- * 中文：模块共享 shell 自己的窗口和渲染器，不另建第二套 OS window。surface 只在 shell
+ * 中文：模块共享 shell 自己的窗口和渲染器，不另建第二套 OS window。native window surface 只在 shell
  * 运行期间有效；module init/frame/shutdown 内可读。 */
 zcsr_surface* zcsr_runtime_shell_surface(void);
 

@@ -62,11 +62,11 @@ set_target_properties(zcsr_player PROPERTIES
 
 install(TARGETS zcsr_player RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
 
-# The player tests open a real window shell surface; a headless Linux build
-# (ZCSR_LINUX_WINDOW_BACKEND=none, as used by CI) has no surface to open,
+# The player tests open a real native window surface; a headless Linux build
+# (ZCSR_LINUX_WINDOW_BACKEND=none, as used by CI) has no native window surface to open,
 # so only register them when a window backend is available.
-# 中文：player 测试打开真实 window shell surface；headless Linux 构建（CI 使用
-# ZCSR_LINUX_WINDOW_BACKEND=none）没有可打开的 surface，因此仅在 window backend 可用时注册。
+# 中文：player 测试打开真实 native window surface；headless Linux 构建（CI 使用
+# ZCSR_LINUX_WINDOW_BACKEND=none）没有可打开的 native window surface，因此仅在 window backend 可用时注册。
 set(_zcsr_player_has_surface TRUE)
 if(UNIX AND NOT APPLE AND ZCSR_LINUX_WINDOW_BACKEND STREQUAL "none")
   set(_zcsr_player_has_surface FALSE)

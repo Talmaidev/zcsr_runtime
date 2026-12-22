@@ -1,12 +1,12 @@
 /* player_main.c — standalone package player entry.
  *
- * The player target deliberately does not compile editor_app.cpp, Dear ImGui,
+ * The player CMake target deliberately does not compile editor_app.cpp, Dear ImGui,
  * EditorKernel, or the editor page manager. The player is an independently
  * runnable runtime component: an editor workspace may invoke it or launch it
  * on demand from an editor build tree, but the player does not depend on the
  * editor and exists and runs standalone. With no argument it opens
  * project.uireproj, resolved relative to the process working directory.
- * 中文对照：player_main.c 是独立 package player 入口。player target 刻意不编译 editor_app.cpp、
+ * 中文对照：player_main.c 是独立 package player 入口。player CMake target 刻意不编译 editor_app.cpp、
  * Dear ImGui、EditorKernel 或 editor page manager。player 是可独立运行的 runtime component：editor
  * workspace 可调用它，或从 editor build tree 按需启动，但 player 不依赖 editor，可独立存在和运行。
  * 无参数时打开 project.uireproj，相对进程 working directory 解析。

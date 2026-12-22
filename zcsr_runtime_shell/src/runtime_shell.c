@@ -5,7 +5,7 @@
  * use the neutral home screen with one button per module plus SETTINGS/EXIT.
  * The shell owns:
  *   - a NORMAL OS window: taskbar icon, Alt-Tab switchable, never topmost, mouse
- *     cursor visible (the platform's default surface is a topmost fullscreen
+ *     cursor visible (the platform default native window surface is a topmost fullscreen
  *     overlay; we switch to WINDOWED immediately after create)
  *   - the single main loop and full boot/teardown
  *   - the settings overlay machinery, entirely shell-internal: the panel is
@@ -17,7 +17,7 @@
  * 中文对照：zcsr_runtime_shell.c 是唯一 OS-window 和 main-loop 所有者。单 module 即应用本身
  * （editor/player）：shell 直接进入该 module，并把其标题作为 OS window 标题；多 module 使用中性
  * home screen，每个 module 一个按钮，另加 SETTINGS/EXIT。shell 拥有：普通 OS window（任务栏图标、
- * 可 Alt-Tab、绝不置顶、鼠标光标可见；平台默认 surface 是置顶全屏 overlay，创建后立即切到
+ * 可 Alt-Tab、绝不置顶、鼠标光标可见；平台默认 native window surface 是置顶全屏 overlay，创建后立即切到
  * WINDOWED）；唯一 main loop 和完整启动/销毁；settings overlay 机制，完全由 shell 内部管理：panel
  * 渲染到离屏纹理（zcsr_gl_set_target），再按可调透明度（Interface tab）composite 回变暗后的 page。
  * 用 "autoquit" 运行 headless 自检（home -> module -> toggle -> settings overlay -> close -> exit）。
@@ -321,11 +321,11 @@ zcsr_surface* zcsr_runtime_shell_surface(void) {
     return w_surface;
 }
 
-/* The one DPI source for the shell: the platform surface (WM_DPICHANGED on
+/* The one DPI source for the shell: the native window surface (WM_DPICHANGED on
  * Win32, output scale on Wayland, density on Android), 1.0 at 96 DPI.
  * Layout (settings page), font pixel height and therefore hit-testing all
  * derive from this value; there is no hard-coded multiplier any more.
- * 中文：shell 唯一 DPI 来源：platform surface（Win32 WM_DPICHANGED、Wayland output scale、
+ * 中文：shell 唯一 DPI 来源：native window surface（Win32 WM_DPICHANGED、Wayland output scale、
  * Android density），96 DPI 时为 1.0。layout（settings page）、字体像素高度以及命中测试都由该值
  * 派生；不再有硬编码倍率。 */
 static float runtime_dpi_scale(void) {
@@ -837,10 +837,10 @@ int zcsr_runtime_shell_run(const zcsr_runtime_shell_module* modules, int module_
     w_modules = modules;
     w_module_count = module_count;
     /* Optional host-provided startup resolution. The renderer's offscreen frame
-     * is sized from the surface at zcsr_gl_create(), so the size has to be in
-     * place before that call; a later surface resize does not resize the FBO.
-     * 中文：可选 host 提供的启动分辨率。renderer 离屏 frame 在 zcsr_gl_create() 时按 surface 确定
-     * 尺寸，所以尺寸必须在该调用前就位；之后 surface resize 不会调整 FBO。 */
+     * is sized from the native window surface at zcsr_gl_create(), so the size has to be in
+     * place before that call; a later native window surface resize does not resize the FBO.
+     * 中文：可选 host 提供的启动分辨率。renderer 离屏 frame 在 zcsr_gl_create() 时按 native window surface 确定
+     * 尺寸，所以尺寸必须在该调用前就位；之后 native window surface resize 不会调整 FBO。 */
     {
         int shell_w = SHELL_W;
         int shell_h = SHELL_H;
