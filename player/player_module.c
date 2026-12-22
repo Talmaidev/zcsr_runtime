@@ -458,7 +458,7 @@ int zcsr_player_main(int argc, char **argv) {
     static PlayerModule module;
     zcsr_runtime_shell_module mod;
     if (argc < 3 || strcmp(argv[1], "--play") != 0 || !argv[2] || !argv[2][0]) {
-        fprintf(stderr, "usage: zcsr_player --play <project.uireproj>\n");
+        fprintf(stderr, "usage: zcsr_player [--play <project.uireproj|project.uiproj>]\n");
         return 1;
     }
     memset(&module, 0, sizeof(module));
