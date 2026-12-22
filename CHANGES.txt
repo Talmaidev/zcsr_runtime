@@ -39,5 +39,5 @@ scope
 - the home screen subtitle uses the runtime-host product title instead of the
   skeleton placeholder label
 - player CMake registers the surface-opening autoquit tests only when a window
-  backend is available; headless Linux builds (ZCSR_LINUX_WINDOW_BACKEND=none)
-  leave them unregistered so the Linux CI CTest job passes
+  backend is available; headless Linux builds with
+  `ZCSR_LINUX_WINDOW_BACKEND=none` leave them unregistered

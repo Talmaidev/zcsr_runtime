@@ -47,11 +47,11 @@ if(WIN32)
   target_link_libraries(zcsr_player PRIVATE user32 gdi32 opengl32)
 endif()
 
-# Keep the player next to the editor executable. Multi-config generators
-# append their per-config subdirectory automatically; single-config generators
+# Place the player at the build root. Multi-config generators append their
+# per-config subdirectory automatically; single-config generators
 # (Linux/macOS Makefiles/Ninja) keep it at the build root. Do not hard-code
-# Debug/Release: that made Linux Run build the player and then look for it in
-# the wrong directory.
+# Debug/Release: a fixed config path breaks the Linux single-config output
+# location.
 set_target_properties(zcsr_player PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}")
 

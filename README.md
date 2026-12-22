@@ -31,8 +31,8 @@ API details belong in a module's header comments (and, if a repo adds one,
 | `zcsr_frame_loop/` | Frame iteration, lazy module init/tick/shutdown, service ordering, optional fixed step (at most 8 substeps per call). | `zcsr_frame_loop.h` |
 | `zcsr_task_scheduler/` | Generic worker pool. Non-blocking submit, blocking wait, `parallel_for` with inline fallback if scheduling fails. No render/UI/file knowledge. | `zcsr_task_scheduler.h` |
 | `zcsr_runtime_shell/` | The only window/main-loop owner. Hosts a module table, keyboard/pointer/close routing, optional settings overlay, shared surface/renderer and task pool. | `zcsr_runtime_shell.h` |
-| `player/` | Standalone `zcsr_player` executable. Loads a UIM project and renders pages through UIM; it never compiles editor chrome or ImGui. With no argument it opens `project.uireproj` beside the executable; a `.uiproj` scene fixture can also be loaded through `--play`. The checked fixtures are `tests/fixtures/rule_demo.uireproj` and `tests/fixtures/scene_demo.uiproj`. | `zcsr_player --play <project.uireproj|project.uiproj>` |
-| `tests/` | Runtime-level frame-loop and shell tests, plus the player autoquit fixture. | CTest |
+| `player/` | Standalone `zcsr_player` executable. Loads a UIM project and renders pages through UIM; it never compiles editor chrome or ImGui. With no argument it uses the default `project.uireproj` name; a `.uiproj` scene fixture can also be loaded through `--play`. The checked fixtures are `tests/fixtures/rule_demo.uireproj` and `tests/fixtures/scene_demo.uiproj`. | `zcsr_player --play <project.uireproj|project.uiproj>` |
+| `tests/` | Runtime-level frame-loop and shell tests; player autoquit cases use a window surface and follow the registration condition below. | CTest |
 
 ### Frame loop
 
@@ -108,6 +108,7 @@ headless Linux container or a CI job should:
 
 ```bash
 cmake -S . -B /path/to/zcsr-runtime-build -DCMAKE_BUILD_TYPE=Release \
+  -DCMAKE_C_COMPILER=gcc \
   -DZCSR_LINUX_WINDOW_BACKEND=none -DZCSR_AUDIO_BACKEND=none
 cmake --build /path/to/zcsr-runtime-build --parallel
 ctest --test-dir /path/to/zcsr-runtime-build --output-on-failure
@@ -129,8 +130,10 @@ ctest --test-dir ..\..\build\zcsr\zcsr_runtime\settings -C Release --output-on-f
 
 Options:
 
-- `ZCSR_RUNTIME_BUILD_PLAYER=ON` (default): builds `zcsr_player` and its autoquit
-  test. Requires UIM.
+- `ZCSR_RUNTIME_BUILD_PLAYER=ON` (default): builds `zcsr_player`; requires UIM.
+  The player autoquit CTest cases open a window surface: they register when a
+  window backend is available, and are left unregistered when
+  `ZCSR_LINUX_WINDOW_BACKEND=none`.
 - `ZCSR_RUNTIME_WITH_SETTINGS_PAGE=OFF` (default): no setting page container;
   `ON` adds the settings overlay and forces the UIM `zcsr_ui_page_manager`
   target on; `zcsr_page_manager` is its compatibility alias.
@@ -153,7 +156,9 @@ variables are provided by the engine but affect the shell and player directly.
 
 测试由 CTest 提供，当前结果以 `ctest` 输出为准；这些测试验证 runtime host、
 frame loop、scheduler、settings key routing 与 player 入口，不是性能基准，
-也不建立渲染性能结论。
+也不建立渲染性能结论。`ctest --test-dir <build> -N` 列出当前配置实际注册的用例；
+player autoquit 用例在 headless Linux 配置下不注册。运行当前套件：
+`ctest --test-dir <build> -C Release --output-on-failure`。
 
 ## Known 1.0 boundaries
 
