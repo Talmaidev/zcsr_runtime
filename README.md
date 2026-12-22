@@ -97,15 +97,14 @@ The canonical way to build a multi-repo checkout is the meta-repo entry script,
 run from the workspace root:
 
 ```sh
-python tools/zcsr_build.py --only runtime
+sh tools/zcsr_build.sh --only runtime
 ```
 
 `--only` accepts `engine`, `UIM`, `runtime`, `editor`, `tools`, or `all`;
-`--build-root` and `--config` are optional. The script reads `components.json`
-for the fixed dependency order and defaults to an out-of-tree build under the
-system temporary directory. On POSIX shells (Linux, macOS, Git Bash, MSYS2,
-WSL) the same entry can be reached through `sh tools/zcsr_build.sh --only
-runtime`; on Windows, run `python tools/zcsr_build.py` directly. The shell
+`--build-root` and `--config` are optional. The POSIX shell entry reads
+`components.json` for the fixed dependency order and defaults to an out-of-tree
+build under the system temporary directory. On Linux, macOS, Git Bash, MSYS2,
+or WSL, run the same `sh tools/zcsr_build.sh --only runtime` command. The shell
 frontend does not add a second build entry point.
 
 A standalone configure points at the dependency source directories with

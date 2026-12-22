@@ -38,6 +38,8 @@ scope
   settings-page features
 - the home screen subtitle uses the runtime-host product title instead of the
   skeleton placeholder label
+- docs/comments: finish bilingual source-comment pairs and migrate build-entry
+  references to the POSIX sh frontend
 - player CMake registers the surface-opening autoquit tests only when a window
   backend is available; headless Linux builds with
   `ZCSR_LINUX_WINDOW_BACKEND=none` leave them unregistered
