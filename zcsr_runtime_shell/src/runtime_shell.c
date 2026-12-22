@@ -126,8 +126,11 @@ enum {
     A_COUNT,
 };
 
-/* Output Device 的真实端点名：默认 + 枚举到的设备（最多 4 个）。
- * 值 0 = 系统默认；1..n 对应 g_outdev_ids[n-1] 的端点 ID。 */
+/* Real output-device endpoint names: default plus enumerated devices.
+ * Value 0 is the system default; 1..n corresponds to endpoint ID
+ * g_outdev_ids[n-1].
+ * 中文对照：Output Device 的真实端点名：默认加枚举到的设备；值 0 = 系统默认，
+ * 1..n 对应 g_outdev_ids[n-1] 的端点 ID。 */
 static char g_outdev_names[4][ZCSR_MIX_DEVICE_NAME_CAP];
 static char g_outdev_ids[4][ZCSR_MIX_DEVICE_ID_CAP];
 static int  g_outdev_count = 0;
@@ -479,9 +482,14 @@ static void apply_settings(void) {
     zcsr_log_write(ZCSR_LOG_LEVEL_INFO, "shell", "[apply] interface: settings opacity %.0f%% dim %.0f%%\n",
            g_interface[I_OPACITY].slider_value, g_interface[I_DIM].slider_value);
 
-    /* Texture Quality 以前只是存了个索引。现在它真的改默认采样：
-     * Low -> GL_NEAREST（像素风/省带宽），Medium 及以上 -> GL_LINEAR。
-     * 只影响此后创建的纹理，已有的纹理保持各自设置（图集/面板 FBO 自己指定）。 */
+    /* Texture Quality previously stored only an index; now it changes the
+     * default sampler: Low -> GL_NEAREST (pixel art / bandwidth saving),
+     * Medium and above -> GL_LINEAR. It affects textures created afterward;
+     * existing textures keep their own settings (atlas/panel FBOs specify
+     * their own).
+     * 中文对照：Texture Quality 以前只是存索引；现在真正改默认采样：Low -> GL_NEAREST
+     * （像素风/省带宽），Medium 及以上 -> GL_LINEAR。只影响此后创建的纹理，已有纹理保持
+     * 各自设置（atlas/panel FBO 自己指定）。 */
     {
         static const char* tex_names[] = { "Low", "Medium", "High", "Ultra" };
         int ti = g_graphics[G_TEXTURE].value;
@@ -681,9 +689,14 @@ static void render_settings_overlay(zcsr_gl_renderer* r) {
     }
 
     if (w_panel_tex == 0 || opacity >= 0.99f) {
-        /* 不透明（默认 100%）直接画在窗口上：省掉 FBO 往返 + 纹理采样一层，
-         * 文字就是像素本身，不存在"切换时糊一下/慢一帧"的观感。
-         * 只有玩家把 Interface 的 Settings Opacity 调低时才走离屏合成。 */
+        /* Opaque content (default 100%) draws directly to the window: it
+         * skips the FBO round trip and one texture-sampling layer; text is the
+         * pixels themselves, with no "flicker/slow frame on switch" appearance.
+         * Offscreen compositing is used only when the player lowers Interface
+         * Settings Opacity.
+         * 中文对照：不透明（默认 100%）直接画在窗口上，省掉 FBO 往返和一层纹理采样；文字
+         * 就是像素本身，不存在切换时糊一下/慢一帧的观感。只有玩家调低 Interface Settings
+         * Opacity 时才走离屏 compositing。 */
         zcsr_gl_flush(r);
         zcsr_gl_fill_rect(r, 0.0f, 0.0f, (float)w_cw, (float)w_ch, 0.0f, 0.0f, 0.0f, dim);
         zcsr_game_settings_set_bounds(w_settings, px, py, pw, ph);
@@ -715,14 +728,20 @@ static void render_settings_overlay(zcsr_gl_renderer* r) {
                                0.0f, 1.0f, 1.0f, 0.0f,
                                1.0f, 1.0f, 1.0f, opacity);
 
-    /* 离屏渲染把 bounds 挪到了 (0,0)：交还成窗口坐标，否则下一帧鼠标命中会再偏一次 */
+    /* Offscreen rendering moved bounds to (0,0): restore window coordinates,
+     * otherwise next-frame mouse hit testing would shift again.
+     * 中文对照：离屏渲染把 bounds 挪到 (0,0)；交还成窗口坐标，否则下一帧鼠标命中会再偏一次。 */
     zcsr_game_settings_set_bounds(w_settings, px, py, pw, ph);
 }
 #endif /* ZCSR_RUNTIME_WITH_SETTINGS_PAGE: overlay render */
 
 #if defined(ZCSR_RUNTIME_WITH_SETTINGS_PAGE)
-/* 设置页的四张标签页指向同一份静态数据（g_video/g_graphics/g_audio/g_interface）。
- * 运行时 shell 和编辑器内嵌页都用这一个函数，避免两份设置数据各自漂移。 */
+/* The four setting-page tabs point to the same static data
+ * (g_video/g_graphics/g_audio/g_interface). Both the runtime shell and the
+ * embedded editor page use this function, so the two setting copies do not
+ * drift apart.
+ * 中文对照：设置页的四张 tab 指向同一份静态数据；runtime shell 和编辑器内嵌页都用这个
+ * 函数，避免两份设置数据各自漂移。 */
 static void build_setting_tabs(void) {
     init_display_list();
     init_items();
@@ -734,7 +753,11 @@ static void build_setting_tabs(void) {
 
 zcsr_game_settings* zcsr_runtime_shell_settings_create(void* buf, size_t bytes,
                                                int x, int y, int w, int h) {
-    /* 面板尺寸按 96-DPI 设计值给出，这里只把倍率交给页面：文字与行高随
+    /* Panel size uses the 96-DPI design value; only the scale factor is
+     * handed to the page here. Text and row height scale with dpi_scale, and
+     * pointer coordinates are already in device pixels, so hit testing stays
+     * consistent.
+     * 中文对照：panel 尺寸按 96-DPI 设计值给出，这里只把倍率交给页面；文字与行高随
      * dpi_scale 一起放大，指针坐标本来就在设备像素里，所以命中依旧一致。 */
     float dpi = runtime_dpi_scale();
     zcsr_game_settings_config cfg = {
@@ -867,11 +890,15 @@ int zcsr_runtime_shell_run(const zcsr_runtime_shell_module* modules, int module_
 
     w_renderer = zcsr_gl_create(w_surface, renderer_buf, sizeof(renderer_buf));
     w_frame_host.renderer = w_renderer;
-    /* 默认字体：真实 TTF，8x8 只作兜底。
-     * 解析顺序 ZCSR_FONT_TTF -> 系统 UI 字体（segoeui/arial/DejaVu）。
-     * 游戏想用自带字体：zcsr_gl_font_from_file(自己的路径)，引擎不用改。 */
+    /* Default font: a real TTF; the 8x8 font is only the fallback. Resolution
+     * order: ZCSR_FONT_TTF -> system UI font (segoeui/arial/DejaVu). A game
+     * that wants its own font calls zcsr_gl_font_from_file(its filesystem
+     * path); the engine does not change.
+     * 中文对照：默认字体是真实 TTF，8x8 只作兜底；解析顺序 ZCSR_FONT_TTF -> 系统 UI 字体
+     * （segoeui/arial/DejaVu）。游戏想用自带字体时调用 zcsr_gl_font_from_file(自己的
+     * filesystem path)，引擎不用改。 */
     if (w_renderer) {
-        /* TTF 字节(约1MB) + zcsr_font 副本(约1.1MB) + atlas(4.26MB)，6MB 不够 */
+        /* TTF bytes (~1MB) + zcsr_font copy (~1.1MB) + atlas (4.26MB), 6MB is insufficient. 中文：TTF 字节约 1MB + zcsr_font 副本约 1.1MB + atlas 4.26MB，6MB 不够 */
         static unsigned char w_font_buf[16u * 1024u * 1024u];
         const char* pxs = getenv("ZCSR_FONT_PX");
         float dpi = runtime_dpi_scale();
@@ -910,8 +937,12 @@ int zcsr_runtime_shell_run(const zcsr_runtime_shell_module* modules, int module_
                                              200, 90, 880, 540);
     if (!w_settings) { zcsr_log_write(ZCSR_LOG_LEVEL_ERROR, "shell", "FAIL: settings create\n"); exit_code = 1; goto cleanup; }
 
-    /* 编辑器退出编辑态写下的几何覆盖，运行时读回同一个文件 —— 这样"在编辑器里挪过的
-     * 按钮"真的出现在游戏里，而不是只留在编辑器会话。文件缺失就保持公式布局。 */
+    /* Geometry overrides written when the editor exits edit mode are read back
+     * from the same file by the runtime: a button moved in the editor really
+     * appears in the game, instead of staying in the editor session. If the file
+     * is missing, the formula layout is kept.
+     * 中文对照：编辑器退出编辑态写下的几何覆盖，运行时读回同一个文件；在编辑器里挪过的按钮
+     * 真的出现在游戏里，而不是只留在编辑器会话。文件缺失就保持 formula layout。 */
     {
         const char* layout_path = getenv("ZCSR_LAYOUT_PATH");
         if (!layout_path || !layout_path[0]) layout_path = "settings_layout.txt";
@@ -922,8 +953,11 @@ int zcsr_runtime_shell_run(const zcsr_runtime_shell_module* modules, int module_
     panel_tex_ensure();
 #endif
 
-    /* 单 module = 应用主界面（editor/player）：直接进入模块，不经过 home，
-     * 也不叠加 "<< HOME" chrome，否则会盖住编辑器自己的顶栏。 */
+    /* A single module is the application main interface (editor/player): enter
+     * the module directly, skip home, and do not overlay the "<< HOME" chrome,
+     * otherwise it covers the editor's own top bar.
+     * 中文对照：单 module = 应用主界面（editor/player），直接进入模块，不经过 home，也不叠加
+     * "<< HOME" chrome，否则会盖住编辑器自己的顶栏。 */
     if (w_module_count == 1) w_active_module = 0;
 
 #if defined(ZCSR_RUNTIME_WITH_SETTINGS_PAGE)
@@ -1000,9 +1034,14 @@ int zcsr_runtime_shell_run(const zcsr_runtime_shell_module* modules, int module_
         /* ---- mouse routing ---- */
 #if defined(ZCSR_RUNTIME_WITH_SETTINGS_PAGE)
         if (w_settings_open) {
-            /* 页面自己的命中测试用的是"绝对窗口坐标"（内部所有矩形都是 s->x + 偏移），
-             * 所以这里必须原样喂入，不能再减一次 px/py —— 之前减了，点击全部偏掉
-             * (-200,-90)，表现就是 Apply / Cancel / Reset 和 tab 点了没反应。 */
+            /* The page's own hit testing uses absolute window coordinates
+             * (all internal rectangles are s->x + offset), so they must be fed
+             * through unchanged here; px/py must not be subtracted again. A
+             * previous subtraction shifted every click to (-200,-90), so
+             * Apply/Cancel/Reset and tabs appeared unresponsive.
+             * 中文对照：页面自己的命中测试用绝对窗口坐标（内部所有 rectangle 都是 s->x +
+             * 偏移），所以这里必须原样喂入，不能再减一次 px/py；之前减了导致点击全部偏到
+             * (-200,-90)，表现为 Apply/Cancel/Reset 和 tab 点了没反应。 */
             int maction = zcsr_game_settings_update_mouse(w_settings, &mst);
             if (maction == 1) close_settings(true);
             else if (maction == -1) close_settings(false);
@@ -1067,8 +1106,12 @@ int zcsr_runtime_shell_run(const zcsr_runtime_shell_module* modules, int module_
 #endif
             } else {
                 bool consumed = false;
-                /* 模块优先消费按键：editor 用 S 切自己的设置页，不能被 shell
-                 * 抢先吃掉；模块不消费时 shell 才把 S 当成全局设置入口。 */
+                /* The module consumes the key first: editor uses S to switch
+                 * its own settings page and must not have it preempted by the
+                 * shell; when the module does not consume it, the shell treats
+                 * S as the global settings entry.
+                 * 中文对照：模块优先消费按键；editor 用 S 切自己的设置页，不能被 shell 抢先
+                 * 吃掉；模块不消费时，shell 才把 S 当成全局设置入口。 */
                 if (w_modules[w_active_module].key != NULL) {
                     consumed = w_modules[w_active_module].key((int)ev.key,
                                                              w_modules[w_active_module].user);
@@ -1150,8 +1193,12 @@ int zcsr_runtime_shell_run(const zcsr_runtime_shell_module* modules, int module_
         zcsr_gl_flush(w_renderer);
         zcsr_gl_present(w_renderer);
 
-        /* 帧率上限真正生效：按 Video 的 Frame Rate Limit 补足剩余时间。
-         * 之前无条件 sleep(16) —— 设置里的这一项是纯装饰，而且把上限写死成 ~62fps。 */
+        /* The frame-rate limit now takes effect: remaining time is filled
+         * according to Video Frame Rate Limit. The previous unconditional
+         * sleep(16) made this setting decorative and hard-capped the limit to
+         * ~62fps.
+         * 中文对照：帧率上限真正生效，按 Video Frame Rate Limit 补足剩余时间；之前无条件
+         * sleep(16) 使设置项成为纯装饰，并把上限写死成 ~62fps。 */
 #if defined(ZCSR_RUNTIME_WITH_SETTINGS_PAGE)
         {
             static const int fps_targets[] = { 30, 60, 120, 144, 0 }; /* 0 = Unlimited */
