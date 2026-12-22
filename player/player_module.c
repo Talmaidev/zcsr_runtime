@@ -263,7 +263,7 @@ static bool player_node_click(UIM_ComponentManager *manager, uim_PageId *page,
         sw = info.local_rect.width * scale;
         sh = info.local_rect.height * scale;
         if (mx < sx || my < sy || mx > sx + sw || my > sy + sh) continue;
-        /* Rule：点中带 click 触发器的节点就地结算（伤害/移动/销毁/切页请求）。 */
+        /* Rule: a node hit with a click trigger settles in place (damage/move/destroy/page-change request). 中文：点中带 click 触发器的节点就地结算（伤害/移动/销毁/切页请求）。 */
         (void)uim_runtime_fire_click(manager, current_page, info.id);
         if (info.action_id > 0u) {
             size_t page_count = 0u;
@@ -470,7 +470,10 @@ int zcsr_player_main(int argc, char **argv) {
     mod.frame = player_module_frame;
     mod.pointer = player_module_pointer;
     mod.shutdown = player_module_shutdown;
-    /* player 不再自建窗口、GL、输入泵和主循环：它是 runtime shell 的
-     * 一个 module，窗口生命周期归 zcsr_runtime_shell。 */
+    /* The player no longer creates its own window, GL, input pump or main
+     * loop: it is a module of the runtime shell, and window lifecycle belongs
+     * to zcsr_runtime_shell.
+     * 中文：player 不再自建窗口、GL、输入泵和主循环；它是 runtime shell 的一个 module，
+     * 窗口生命周期归 zcsr_runtime_shell。 */
     return zcsr_window_game_run(&mod, 1, argc, argv);
 }

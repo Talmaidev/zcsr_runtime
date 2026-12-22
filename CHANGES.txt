@@ -45,3 +45,4 @@ scope
   `docs/PLATFORM_VERIFICATION.md` single matrix, link the optional
   `tools/zcsr_build.sh` POSIX frontend, and drop the duplicated standalone
   command sequence
+- comments: add bilingual English-Chinese comments to the shell header and player module; no code, identifier, string or API change
