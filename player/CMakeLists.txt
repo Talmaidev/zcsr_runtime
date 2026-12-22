@@ -57,23 +57,32 @@ set_target_properties(zcsr_player PROPERTIES
 
 install(TARGETS zcsr_player RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
 
-add_test(NAME zcsr_player_autoquit
-         COMMAND zcsr_player --play
-                 "${CMAKE_CURRENT_SOURCE_DIR}/../tests/fixtures/rule_demo.uireproj"
-                 autoquit)
-set_tests_properties(zcsr_player_autoquit PROPERTIES
-    TIMEOUT 30
-    LABELS "module;player;fast"
-    RESOURCE_LOCK zcsr_gui_display)
+# The player tests open a real window shell surface; a headless Linux build
+# (ZCSR_LINUX_WINDOW_BACKEND=none, as used by CI) has no surface to open,
+# so only register them when a window backend is available.
+set(_zcsr_player_has_surface TRUE)
+if(UNIX AND NOT APPLE AND ZCSR_LINUX_WINDOW_BACKEND STREQUAL "none")
+  set(_zcsr_player_has_surface FALSE)
+endif()
+if(_zcsr_player_has_surface)
+  add_test(NAME zcsr_player_autoquit
+           COMMAND zcsr_player --play
+                   "${CMAKE_CURRENT_SOURCE_DIR}/../tests/fixtures/rule_demo.uireproj"
+                   autoquit)
+  set_tests_properties(zcsr_player_autoquit PROPERTIES
+      TIMEOUT 30
+      LABELS "module;player;fast"
+      RESOURCE_LOCK zcsr_gui_display)
 
-# Container path: UIM extracts the project section, the player decodes the
-# embedded scene with zcsr_scene_io and submits it before the UI page.
-add_test(NAME zcsr_player_scene_autoquit
-         COMMAND zcsr_player --play
-                 "${CMAKE_CURRENT_SOURCE_DIR}/../tests/fixtures/scene_demo.uiproj"
-                 autoquit)
-set_tests_properties(zcsr_player_scene_autoquit PROPERTIES
-    TIMEOUT 30
-    LABELS "module;player;fast"
-    PASS_REGULAR_EXPRESSION "window shell ended"
-    RESOURCE_LOCK zcsr_gui_display)
+  # Container path: UIM extracts the project section, the player decodes the
+  # embedded scene with zcsr_scene_io and submits it before the UI page.
+  add_test(NAME zcsr_player_scene_autoquit
+           COMMAND zcsr_player --play
+                   "${CMAKE_CURRENT_SOURCE_DIR}/../tests/fixtures/scene_demo.uiproj"
+                   autoquit)
+  set_tests_properties(zcsr_player_scene_autoquit PROPERTIES
+      TIMEOUT 30
+      LABELS "module;player;fast"
+      PASS_REGULAR_EXPRESSION "window shell ended"
+      RESOURCE_LOCK zcsr_gui_display)
+endif()
