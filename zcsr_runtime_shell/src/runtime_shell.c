@@ -8,9 +8,11 @@
  *     cursor visible (the platform default native window surface is a topmost fullscreen
  *     overlay; we switch to WINDOWED immediately after create)
  *   - the single main loop and full boot/teardown
- *   - the settings overlay machinery, entirely shell-internal: the panel is
- *     rendered into an offscreen texture (zcsr_gl_set_target) and composited
- *     back over the dimmed page at an ADJUSTABLE opacity (Interface tab)
+ *   - the settings overlay, built on the UIM Page Manager document-driven v2
+ *     page: the panel goes through the UIM -> Paint chain (UIPageView); a single
+ *     offscreen texture is reused only to composite it at an adjustable opacity.
+ *     Apply callbacks dispatch to the real engine audio_mix/platform/surface/gl
+ *     APIs; business values are owned by the shell session, never the document.
  *
  * Run with "autoquit" for the headless self-test (home -> module -> toggle ->
  * settings overlay -> close -> exit).
@@ -25,12 +27,14 @@
 #include "zcsr_runtime_shell.h"
 #include "zcsr_frame_loop.h"
 #include "zcsr_task_scheduler.h"
+#include "uim_runtime_session.h"
 #if defined(ZCSR_RUNTIME_WITH_SETTINGS_PAGE)
-/* Settings page has exactly one implementation: the UIM Page Manager settings
- * page. Runtime shell only compiles it when that optional block is selected.
- * 中文：settings page 只有一种实现：UIM Page Manager settings page。Runtime shell 仅在选中该
- * 可选块时编译它。 */
-#include "zcsr_ui_page_manager/ui_game_settings.h"
+/* Settings page has exactly one implementation: the UIM Page Manager document
+ * driven settings page v2. Runtime shell only compiles it when that optional
+ * block is selected. 中文：settings page 只有一种实现：UIM Page Manager 文档驱动设置页 v2。
+ * Runtime shell 仅在选中该可选块时编译它。 */
+#include "zcsr_ui_page_manager/ui_settings_v2.h"
+#include "uim_page_view.h"
 #endif
 #include "zcsr/audio_mix.h"
 #include "zcsr/platform.h"
@@ -50,14 +54,8 @@
 #    define WIN32_LEAN_AND_MEAN
 #  endif
 #  include <windows.h>
-#  if defined(ZCSR_RUNTIME_WITH_SETTINGS_PAGE)
-static void shell_sleep_ms(int ms) { Sleep((DWORD)ms); }
-#  endif
 #else
 #  include <unistd.h>
-#  if defined(ZCSR_RUNTIME_WITH_SETTINGS_PAGE)
-static void shell_sleep_ms(int ms) { usleep((useconds_t)(ms * 1000)); }
-#  endif
 #endif
 
 #define SHELL_W 1280
@@ -78,202 +76,254 @@ static const float SHELL_BTN_HOV[4]= { 0.160f, 0.150f, 0.110f, 1.0f };
 static const float SHELL_ACCENT[4] = { 0.920f, 0.620f, 0.180f, 1.0f };
 static const float SHELL_TEXT[4]   = { 0.850f, 0.860f, 0.880f, 1.0f };
 
+/* Forward declarations used by the optional settings dispatch below. 中文：供下方可选
+ * 设置分派引用的前置声明。 */
+static zcsr_surface*     w_surface;
+static zcsr_gl_renderer* w_renderer;
+
 /* ================================================================== */
 /*  Optional settings overlay (UIM Page Manager)                       */
 /* ================================================================== */
 #if defined(ZCSR_RUNTIME_WITH_SETTINGS_PAGE)
-/* ================================================================== */
-/*  Settings items (complete demo set, Borderless restored)           */
-/* ================================================================== */
-enum {
-    V_DISPLAY = 0,
-    V_MODE,
-    V_RESOLUTION,
-    V_REFRESH,
-    V_VSYNC,
-    V_FRAMELIMIT,
-    V_BRIGHTNESS,
-    V_SEP_COMBAT,
-    V_FOV,
-    V_SHARPNESS,
-    V_COUNT,
+
+/* Host-owned business baseline. Current applied values live here, never in the
+ * layout document. The v2 page is seeded from this on init; Apply writes back
+ * through the on_apply callback. 中文：宿主业务基线；当前生效值存此，不进布局文档。
+ * 初始化时灌入 v2 页，Apply 经 on_apply 回调写回。 */
+typedef struct ShellBizSettings {
+    double dpi_multiplier;  /* multiplies the host surface DPI, applies next frame */
+    double master;          /* 0..100 */
+    double music, sfx, voice;
+    bool vsync;
+    int texture;            /* 0 Low .. 3 Ultra */
+    int mode, resolution, display, refresh, output;
+    double opacity, dim;   /* percent */
+    int apply_count;        /* on_apply dispatches (test observation) */
+} ShellBizSettings;
+
+static ShellBizSettings g_biz = {
+    .dpi_multiplier = 1.0, .master = 80.0, .music = 60.0, .sfx = 90.0,
+    .voice = 100.0, .vsync = true, .texture = 2, .mode = 0, .resolution = 0,
+    .display = 0, .refresh = 0, .output = 0, .opacity = 100.0, .dim = 62.0,
+    .apply_count = 0,
 };
 
-static const char* mode_opts[]    = { "Windowed", "Borderless", "Fullscreen" };
-static const char* res_opts[]     = { "1280x720", "1600x900", "1920x1080", "2560x1440", "3840x2160" };
-static const char* refresh_opts[] = { "60Hz", "75Hz", "120Hz", "144Hz", "165Hz", "240Hz" };
-static const char* fps_opts[]     = { "30", "60", "120", "144", "Unlimited" };
+static uim_SettingsPageV2 w_v2_page;
+static UIPageView *w_v2_view = NULL;
+static zcsr_mixer *w_mixer = NULL;
 
-static zcsr_game_settings_item g_video[V_COUNT];
+static const int res_widths[5] = { 1280, 1600, 1920, 2560, 3840 };
+static const int res_heights[5] = { 720, 900, 1080, 1440, 2160 };
+static const int refresh_hz[6]  = { 60, 75, 120, 144, 165, 240 };
 
-enum {
-    G_PRESET = 0,
-    G_TEXTURE,
-    G_SHADOW,
-    G_AA,
-    G_EFFECTS,
-    G_POST,
-    G_VIEWDIST,
-    G_COUNT,
-};
+/* Real output-endpoint enumeration for the settings page. Dropdown index 0 is
+ * the system Default; indices 1..N map to g_outdev[i-1].id (opaque endpoint id
+ * handed back to zcsr_mix_set_output_device). 中文：输出端点真实枚举；下拉 0=系统默认，
+ * 1..N 映射 g_outdev[i-1].id，切换时把不透明端点 ID 回传 mixer。 */
+#define SHELL_OUTDEV_MAX 32
+static zcsr_mix_device_info g_outdev[SHELL_OUTDEV_MAX];
+static int g_outdev_count = 0;
+/* Result of the last dropdown-options push; uim_OK == 0. 中文：最近一次下拉写入结果码。 */
+static int g_outdev_options_rc = (int)uim_OK;
 
-static const char* preset_opts[]  = { "Low", "Medium", "High", "Ultra" };
-static const char* tex_opts[]     = { "Low", "Medium", "High", "Ultra" };
-static const char* shadow_opts[]  = { "Off", "Low", "Medium", "High" };
-static const char* aa_opts[]      = { "Off", "FXAA", "TAA", "MSAA 2x", "MSAA 4x" };
-static const char* effect_opts[]  = { "Low", "Medium", "High" };
-static const char* post_opts[]    = { "Off", "Low", "Medium", "High" };
+/* Resolve a dropdown index to the endpoint id to hand to the mixer. Index 0 is
+ * Default (NULL); out-of-range returns NULL so the caller rejects the choice.
+ * 中文：下拉索引 → 端点 ID；0 返回 NULL（默认），越界返回 NULL 供调用方拒绝。 */
+static const char *shell_outdev_endpoint_id(int idx) {
+    if (idx == 0) return NULL;
+    if (idx >= 1 && idx <= g_outdev_count) return g_outdev[idx - 1].id;
+    return NULL;
+}
 
-static zcsr_game_settings_item g_graphics[G_COUNT];
+/* Re-enumerate the real output endpoints. Backends without enumeration return
+ * 0, leaving only the Default option. 中文：重新枚举真实输出端点；不支持枚举的后端返回 0，
+ * 仅保留默认项。 */
+static void shell_refresh_output_devices(void) {
+    int n = zcsr_mix_list_output_devices(g_outdev, SHELL_OUTDEV_MAX);
+    g_outdev_count = (n > 0) ? n : 0;
+}
 
-enum {
-    A_MASTER = 0,
-    A_MUSIC,
-    A_SFX,
-    A_VOICE,
-    A_SEP_DEV,
-    A_OUTPUT,
-    A_INPUT,
-    A_COUNT,
-};
-
-/* Real output-device endpoint names: default plus enumerated devices.
- * Value 0 is the system default; 1..n corresponds to endpoint ID
- * g_outdev_ids[n-1].
- * 中文对照：Output Device 的真实端点名：默认加枚举到的设备；值 0 = 系统默认，
- * 1..n 对应 g_outdev_ids[n-1] 的端点 ID。 */
-static char g_outdev_names[4][ZCSR_MIX_DEVICE_NAME_CAP];
-static char g_outdev_ids[4][ZCSR_MIX_DEVICE_ID_CAP];
-static int  g_outdev_count = 0;
-static const char* outdev_opts[5] = { "Default", "", "", "", "" };
-static const char* indev_opts[]  = { "Default", "Microphone", "Line In" };
-
-static zcsr_game_settings_item g_audio[A_COUNT];
-
-/* Interface tab: shell-owned look-and-feel of the settings overlay itself. 中文：Interface tab：settings overlay 自身由 shell 拥有的外观。 */
-enum {
-    I_OPACITY = 0, /* settings panel composite opacity (%) */
-    I_DIM,         /* background dim under the overlay (%) */
-    I_COUNT,
-};
-
-static zcsr_game_settings_item g_interface[I_COUNT];
-
-static char g_display_names[8][64];
-static const char* g_display_opts[8];
-static int g_display_count = 0;
-
-static void init_display_list(void) {
+/* Push the enumerated endpoint names into the v2 dropdown as owned labels.
+ * 中文：把枚举到的端点名写入 v2 下拉（页面自有拷贝）。 */
+static void shell_output_devices_into_page(void) {
+    int row = uim_settings_page_v2_find_row(&w_v2_page, "audio.output");
+    const char *opts[SHELL_OUTDEV_MAX + 1];
+    char labels[SHELL_OUTDEV_MAX + 1][64];
     int i;
-    g_display_count = zcsr_display_count();
-    if (g_display_count > 8) g_display_count = 8;
-    for (i = 0; i < g_display_count; i++) {
-        zcsr_display_info info;
-        if (zcsr_display_get(i, &info)) {
-            snprintf(g_display_names[i], sizeof(g_display_names[i]),
-                     "%s (%dx%d)", info.name, info.width, info.height);
+    int option_count;
+    uim_Result rc;
+    if (row < 0) { g_outdev_options_rc = (int)uim_ERR_NOT_FOUND; return; }
+    opts[0] = "Default";
+    for (i = 0; i < g_outdev_count; ++i) {
+        snprintf(labels[i + 1], sizeof(labels[i + 1]), "%.63s", g_outdev[i].name);
+        opts[i + 1] = labels[i + 1];
+    }
+    /* Defensive clamp: the Default slot plus enumerated endpoints must not exceed
+     * the v2 dropdown option cap. 中文：防御性钳制：默认项+枚举端点不超过下拉选项上限。 */
+    option_count = g_outdev_count + 1;
+    if (option_count > UIM_SETTINGS_V2_MAX_OPTIONS)
+        option_count = UIM_SETTINGS_V2_MAX_OPTIONS;
+    rc = uim_settings_page_v2_set_dropdown_options(&w_v2_page, row, opts, option_count);
+    g_outdev_options_rc = (int)rc;
+    if (rc != uim_OK)
+        zcsr_log_write(ZCSR_LOG_LEVEL_ERROR, "shell",
+                       "[output] set_dropdown_options failed rc=%d (count=%d)\n",
+                       (int)rc, option_count);
+}
+
+/* Current dropdown index matching the mixer's requested endpoint. Empty id =
+ * system default (index 0); an unmatched id falls back to 0.
+ * 中文：与 mixer 当前请求端点一致的下拉索引；空串=默认(0)，未匹配回退 0。 */
+static int shell_output_baseline_index(void) {
+    const char *cur = (w_mixer != NULL) ? zcsr_mix_get_output_device(w_mixer) : NULL;
+    int i;
+    if (cur == NULL || cur[0] == '\0') return 0;
+    for (i = 0; i < g_outdev_count; ++i)
+        if (strcmp(g_outdev[i].id, cur) == 0) return i + 1;
+    return 0;
+}
+
+static bool host_action_exists(void *user, const char *binding) {
+    (void)user;
+    return binding != NULL;
+}
+
+/* Apply dispatch: map the v2 action binding to the real engine API. The page
+ * only carries the action id + pending value; all engine state changes happen
+ * here on the host side. 中文：Apply 分派：把 v2 action 接到真实 engine API。页面只携带
+ * action 与暂存值；所有引擎状态变更都在宿主侧完成。 */
+static void host_on_apply(void *user, const char *action, double value,
+                          uim_ValueSource source) {
+    (void)user; (void)source;
+    if (action == NULL) return;
+    g_biz.apply_count++;
+
+    if (strcmp(action, "setting.video.dpi_multiplier") == 0) {
+        g_biz.dpi_multiplier = value;
+        zcsr_log_write(ZCSR_LOG_LEVEL_INFO, "shell", "[apply] dpi multiplier: %.2f\n", value);
+    } else if (strcmp(action, "setting.audio.master_volume") == 0) {
+        g_biz.master = value;
+        if (w_mixer) zcsr_mix_set_master_gain(w_mixer, (float)(value / 100.0));
+        zcsr_log_write(ZCSR_LOG_LEVEL_INFO, "shell", "[apply] master gain: %.0f%%\n", value);
+    } else if (strcmp(action, "setting.audio.music_volume") == 0) {
+        g_biz.music = value;
+        if (w_mixer) zcsr_mix_set_bus_gain(w_mixer, ZCSR_MIX_BUS_MUSIC, (float)(value / 100.0));
+        zcsr_log_write(ZCSR_LOG_LEVEL_INFO, "shell", "[apply] music bus: %.0f%%\n", value);
+    } else if (strcmp(action, "setting.audio.sfx_volume") == 0) {
+        g_biz.sfx = value;
+        if (w_mixer) zcsr_mix_set_bus_gain(w_mixer, ZCSR_MIX_BUS_SFX, (float)(value / 100.0));
+        zcsr_log_write(ZCSR_LOG_LEVEL_INFO, "shell", "[apply] sfx bus: %.0f%%\n", value);
+    } else if (strcmp(action, "setting.audio.voice_volume") == 0) {
+        g_biz.voice = value;
+        if (w_mixer) zcsr_mix_set_bus_gain(w_mixer, ZCSR_MIX_BUS_VOICE, (float)(value / 100.0));
+        zcsr_log_write(ZCSR_LOG_LEVEL_INFO, "shell", "[apply] voice bus: %.0f%%\n", value);
+    } else if (strcmp(action, "setting.audio.output_device") == 0) {
+        int idx = (int)value;
+        const char *endpoint = shell_outdev_endpoint_id(idx);
+        if (idx == 0) {
+            g_biz.output = 0;
+            if (w_mixer) zcsr_mix_set_output_device(w_mixer, NULL);
+            zcsr_log_write(ZCSR_LOG_LEVEL_INFO, "shell", "[apply] output device: system default\n");
+        } else if (endpoint != NULL) {
+            g_biz.output = idx;
+            if (w_mixer) zcsr_mix_set_output_device(w_mixer, endpoint);
+            zcsr_log_write(ZCSR_LOG_LEVEL_INFO, "shell", "[apply] output device: %s\n",
+                           g_outdev[idx - 1].name);
         } else {
-            snprintf(g_display_names[i], sizeof(g_display_names[i]), "Display %d", i);
+            /* Out-of-range: keep the previous committed choice, do not touch the
+             * backend. 中文：越界：保留原已提交选择，不改动后端。 */
+            zcsr_log_write(ZCSR_LOG_LEVEL_ERROR, "shell",
+                           "[apply] output device index %d out of range (count=%d), kept old\n",
+                           idx, g_outdev_count);
         }
-        g_display_opts[i] = g_display_names[i];
+    } else if (strcmp(action, "setting.video.display") == 0) {
+        zcsr_display_info info;
+        g_biz.display = (int)value;
+        if (zcsr_display_get(g_biz.display, &info)) {
+            zcsr_surface_move_to_display(w_surface, info.id);
+            zcsr_log_write(ZCSR_LOG_LEVEL_INFO, "shell", "[apply] display: %s\n", info.name);
+        }
+    } else if (strcmp(action, "setting.video.mode") == 0) {
+        zcsr_window_mode wm = ZCSR_WINDOW_WINDOWED;
+        g_biz.mode = (int)value;
+        if (g_biz.mode == 1) wm = ZCSR_WINDOW_BORDERLESS;
+        else if (g_biz.mode == 2) wm = ZCSR_WINDOW_FULLSCREEN;
+        zcsr_surface_set_mode(w_surface, wm);
+        zcsr_log_write(ZCSR_LOG_LEVEL_INFO, "shell", "[apply] display mode: %d\n", g_biz.mode);
+    } else if (strcmp(action, "setting.video.resolution") == 0) {
+        int ri = (int)value;
+        g_biz.resolution = ri;
+        if (ri >= 0 && ri < 5) {
+            zcsr_surface_set_client_size(w_surface, res_widths[ri], res_heights[ri]);
+            zcsr_log_write(ZCSR_LOG_LEVEL_INFO, "shell", "[apply] resolution: %dx%d\n",
+                           res_widths[ri], res_heights[ri]);
+        }
+    } else if (strcmp(action, "setting.video.refresh") == 0) {
+        int hi = (int)value;
+        g_biz.refresh = hi;
+        if (hi >= 0 && hi < 6) {
+            zcsr_display_info rb;
+            zcsr_surface_set_refresh_hz(w_surface, refresh_hz[hi]);
+            /* Read back the active display refresh for a post-set verification.
+             * 中文：设置后回读当前显示器刷新率做复核。 */
+            if (zcsr_display_get(g_biz.display, &rb))
+                zcsr_log_write(ZCSR_LOG_LEVEL_INFO, "shell", "[apply] refresh: %d Hz (read back %d Hz)\n",
+                               refresh_hz[hi], rb.refresh_hz);
+            else
+                zcsr_log_write(ZCSR_LOG_LEVEL_INFO, "shell", "[apply] refresh: %d Hz\n", refresh_hz[hi]);
+        }
+    } else if (strcmp(action, "setting.video.vsync") == 0) {
+        g_biz.vsync = (value != 0.0);
+        zcsr_gl_set_vsync(w_renderer, g_biz.vsync);
+        zcsr_log_write(ZCSR_LOG_LEVEL_INFO, "shell", "[apply] vsync: %s\n", g_biz.vsync ? "On" : "Off");
+    } else if (strcmp(action, "setting.graphics.texture") == 0) {
+        g_biz.texture = (int)value;
+        zcsr_gl_set_texture_filter_default(w_renderer, g_biz.texture > 0);
+        zcsr_gl_set_texture_quality(w_renderer, g_biz.texture);
+        zcsr_log_write(ZCSR_LOG_LEVEL_INFO, "shell", "[apply] texture quality: %d (linear=%s)\n",
+                       g_biz.texture, g_biz.texture > 0 ? "LINEAR" : "NEAREST");
+    } else if (strcmp(action, "setting.interface.opacity") == 0) {
+        g_biz.opacity = value;
+    } else if (strcmp(action, "setting.interface.background_dim") == 0) {
+        g_biz.dim = value;
     }
 }
 
-static void init_items(void) {
-    zcsr_mix_device_info devs[4];
-    int n = zcsr_mix_list_output_devices(devs, 4);
-    g_outdev_count = n < 0 ? 0 : (n > 4 ? 4 : n);
-    for (int di = 0; di < g_outdev_count; ++di) {
-        snprintf(g_outdev_names[di], sizeof(g_outdev_names[di]), "%s", devs[di].name);
-        snprintf(g_outdev_ids[di], sizeof(g_outdev_ids[di]), "%s", devs[di].id);
-        outdev_opts[di + 1] = g_outdev_names[di];
+/* Push the host baseline into the v2 pending rows, then commit once so the
+ * committed baseline matches g_biz. The v2 built-in defaults already mirror
+ * g_biz, so this path also seeds any future restored/persisted baseline.
+ * 中文：把宿主基线灌入 v2 暂存行并一次性提交，使已提交基线与 g_biz 一致。v2 内置默认值已对齐
+ * g_biz；该路径同样承接后续恢复/持久化基线。 */
+static void seed_settings_page(void) {
+    static const struct { const char *id; int kind; double value; } seeds[] = {
+        { "video.dpi_multiplier", 0, 1.0 },
+        { "audio.master", 0, 80.0 },
+        { "audio.music", 0, 60.0 },
+        { "audio.sfx", 0, 90.0 },
+        { "audio.voice", 0, 100.0 },
+        { "interface.opacity", 0, 100.0 },
+        { "interface.dim", 0, 62.0 },
+        { "video.mode", 1, 0.0 },
+        { "video.resolution", 1, 0.0 },
+        { "video.display", 1, 0.0 },
+        { "video.refresh", 1, 0.0 },
+        { "audio.output", 1, 0.0 },
+        { "graphics.texture", 1, 2.0 },
+    };
+    int r;
+    for (r = 0; r < (int)(sizeof(seeds) / sizeof(seeds[0])); ++r) {
+        int row = uim_settings_page_v2_find_row(&w_v2_page, seeds[r].id);
+        if (row < 0) continue;
+        if (seeds[r].kind == 0) (void)uim_settings_page_v2_set_slider(&w_v2_page, row, seeds[r].value);
+        else if (seeds[r].kind == 1) {
+            int sel = (int)seeds[r].value;
+            if (strcmp(seeds[r].id, "audio.output") == 0) sel = g_biz.output;
+            (void)uim_settings_page_v2_select(&w_v2_page, row, sel);
+        }
     }
-    memset(g_video, 0, sizeof(g_video));
-    memset(g_graphics, 0, sizeof(g_graphics));
-    memset(g_audio, 0, sizeof(g_audio));
-    memset(g_interface, 0, sizeof(g_interface));
-
-    g_video[V_DISPLAY] = (zcsr_game_settings_item){
-        .label="Display", .description="Select the monitor for output.",
-        .type=ZCSR_GAME_SETTINGS_DROPDOWN, .options=g_display_opts, .option_count=g_display_count, .value=0 };
-    g_video[V_MODE] = (zcsr_game_settings_item){
-        .label="Display Mode", .description="Windowed: normal window (taskbar, Alt-Tab). Borderless: covers the whole monitor without a frame. Fullscreen: exclusive fullscreen.",
-        .type=ZCSR_GAME_SETTINGS_DROPDOWN, .options=mode_opts, .option_count=3, .value=0 };
-    g_video[V_RESOLUTION] = (zcsr_game_settings_item){
-        .label="Resolution", .description="Window client resolution (applies in Windowed mode).",
-        .type=ZCSR_GAME_SETTINGS_DROPDOWN, .options=res_opts, .option_count=5, .value=0 };
-    g_video[V_REFRESH] = (zcsr_game_settings_item){
-        .label="Refresh Rate", .description="Preferred display refresh rate.",
-        .type=ZCSR_GAME_SETTINGS_DROPDOWN, .options=refresh_opts, .option_count=6, .value=0 };
-    g_video[V_VSYNC] = (zcsr_game_settings_item){
-        .label="V-Sync", .description="Synchronize the frame rate with the display.",
-        .type=ZCSR_GAME_SETTINGS_TOGGLE, .toggle_value=true };
-    g_video[V_FRAMELIMIT] = (zcsr_game_settings_item){
-        .label="Frame Rate Limit", .description="Cap the maximum frame rate. Unlimited removes the cap.",
-        .type=ZCSR_GAME_SETTINGS_DROPDOWN, .options=fps_opts, .option_count=5, .value=4 };
-    g_video[V_BRIGHTNESS] = (zcsr_game_settings_item){
-        .label="Brightness", .description="Adjust overall screen brightness.",
-        .type=ZCSR_GAME_SETTINGS_SLIDER, .min=0.0f,.max=100.0f,.step=1.0f,.slider_value=50.0f };
-    g_video[V_SEP_COMBAT] = (zcsr_game_settings_item){
-        .label="--- Combat View ---", .type=ZCSR_GAME_SETTINGS_SEPARATOR };
-    g_video[V_FOV] = (zcsr_game_settings_item){
-        .label="Default FOV", .description="Field of view in degrees.",
-        .type=ZCSR_GAME_SETTINGS_SLIDER, .min=60.0f,.max=120.0f,.step=1.0f,.slider_value=90.0f };
-    g_video[V_SHARPNESS] = (zcsr_game_settings_item){
-        .label="Sharpness", .description="Post-process sharpening filter strength.",
-        .type=ZCSR_GAME_SETTINGS_SLIDER, .min=0.0f,.max=100.0f,.step=1.0f,.slider_value=50.0f };
-
-    g_graphics[G_PRESET] = (zcsr_game_settings_item){
-        .label="Quality Preset", .description="Global graphics quality preset.",
-        .type=ZCSR_GAME_SETTINGS_DROPDOWN, .options=preset_opts, .option_count=4, .value=2 };
-    g_graphics[G_TEXTURE] = (zcsr_game_settings_item){
-        .label="Texture Quality", .description="Texture resolution and filtering quality.",
-        .type=ZCSR_GAME_SETTINGS_DROPDOWN, .options=tex_opts, .option_count=4, .value=2 };
-    g_graphics[G_SHADOW] = (zcsr_game_settings_item){
-        .label="Shadow Quality", .description="Shadow map resolution and filtering.",
-        .type=ZCSR_GAME_SETTINGS_DROPDOWN, .options=shadow_opts, .option_count=4, .value=2 };
-    g_graphics[G_AA] = (zcsr_game_settings_item){
-        .label="Anti-Aliasing", .description="Smooths jagged edges.",
-        .type=ZCSR_GAME_SETTINGS_DROPDOWN, .options=aa_opts, .option_count=5, .value=1 };
-    g_graphics[G_EFFECTS] = (zcsr_game_settings_item){
-        .label="Effects Quality", .description="Particle effects and weather visual quality.",
-        .type=ZCSR_GAME_SETTINGS_DROPDOWN, .options=effect_opts, .option_count=3, .value=1 };
-    g_graphics[G_POST] = (zcsr_game_settings_item){
-        .label="Post Processing", .description="Bloom, depth of field, color grading.",
-        .type=ZCSR_GAME_SETTINGS_DROPDOWN, .options=post_opts, .option_count=4, .value=1 };
-    g_graphics[G_VIEWDIST] = (zcsr_game_settings_item){
-        .label="View Distance", .description="Maximum distance at which objects render.",
-        .type=ZCSR_GAME_SETTINGS_SLIDER, .min=10.0f,.max=100.0f,.step=1.0f,.slider_value=70.0f };
-
-    g_audio[A_MASTER] = (zcsr_game_settings_item){
-        .label="Master Volume", .description="Overall audio output volume.",
-        .type=ZCSR_GAME_SETTINGS_SLIDER, .min=0.0f,.max=100.0f,.step=1.0f,.slider_value=80.0f };
-    g_audio[A_MUSIC] = (zcsr_game_settings_item){
-        .label="Music Volume", .description="Background music volume.",
-        .type=ZCSR_GAME_SETTINGS_SLIDER, .min=0.0f,.max=100.0f,.step=1.0f,.slider_value=60.0f };
-    g_audio[A_SFX] = (zcsr_game_settings_item){
-        .label="SFX Volume", .description="Sound effects volume.",
-        .type=ZCSR_GAME_SETTINGS_SLIDER, .min=0.0f,.max=100.0f,.step=1.0f,.slider_value=90.0f };
-    g_audio[A_VOICE] = (zcsr_game_settings_item){
-        .label="Voice Volume", .description="Voice chat and character dialogue volume.",
-        .type=ZCSR_GAME_SETTINGS_SLIDER, .min=0.0f,.max=100.0f,.step=1.0f,.slider_value=100.0f };
-    g_audio[A_SEP_DEV] = (zcsr_game_settings_item){
-        .label="--- Devices ---", .type=ZCSR_GAME_SETTINGS_SEPARATOR };
-    g_audio[A_OUTPUT] = (zcsr_game_settings_item){
-        .label="Output Device", .description="Audio output device.",
-        .type=ZCSR_GAME_SETTINGS_DROPDOWN, .options=outdev_opts, .option_count=g_outdev_count + 1, .value=0 };
-    g_audio[A_INPUT] = (zcsr_game_settings_item){
-        .label="Input Device", .description="Microphone / audio input device.",
-        .type=ZCSR_GAME_SETTINGS_DROPDOWN, .options=indev_opts, .option_count=3, .value=0 };
-
-    g_interface[I_OPACITY] = (zcsr_game_settings_item){
-        .label="Settings Opacity", .description="How opaque the settings overlay panel is over the page. Takes effect immediately.",
-        .type=ZCSR_GAME_SETTINGS_SLIDER, .min=30.0f,.max=100.0f,.step=5.0f,.slider_value=100.0f };
-    g_interface[I_DIM] = (zcsr_game_settings_item){
-        .label="Background Dim", .description="How dark the page behind the settings overlay is. Takes effect immediately.",
-        .type=ZCSR_GAME_SETTINGS_SLIDER, .min=0.0f,.max=90.0f,.step=1.0f,.slider_value=62.0f };
+    (void)uim_settings_page_v2_apply(&w_v2_page);
 }
-#endif /* ZCSR_RUNTIME_WITH_SETTINGS_PAGE: settings items */
+#endif /* ZCSR_RUNTIME_WITH_SETTINGS_PAGE: v2 overlay state */
 
 /* ================================================================== */
 /*  Shell state                                                        */
@@ -287,8 +337,6 @@ static unsigned char renderer_buf[ZCSR_GL_RENDERER_BYTES];
 static unsigned char input_buf[4 * 1024];
 static unsigned char inputext_buf[8 * 1024];
 #if defined(ZCSR_RUNTIME_WITH_SETTINGS_PAGE)
-static unsigned char settings_buf[8192];
-static zcsr_game_settings_tab w_tabs[4];
 static unsigned char panel_zero[SHELL_PANEL_TEX_MAX_W * SHELL_PANEL_TEX_MAX_H * 4];
 #endif
 
@@ -296,9 +344,6 @@ static zcsr_surface*     w_surface  = NULL;
 static zcsr_gl_renderer* w_renderer = NULL;
 static zcsr_input*       w_input    = NULL;
 static zcsr_input_ext*   w_inputext = NULL;
-#if defined(ZCSR_RUNTIME_WITH_SETTINGS_PAGE)
-static zcsr_game_settings*          w_settings = NULL;
-#endif
 
 /* Mouse-position bridge for modules (read-only). Lets a module follow the cursor
  * without changing the zcsr_runtime_shell_module callback ABI.
@@ -333,7 +378,29 @@ static float runtime_dpi_scale(void) {
     if (!(dpi > 0.0f)) dpi = 1.0f;
     if (dpi < 0.5f) dpi = 0.5f;
     if (dpi > 4.0f) dpi = 4.0f;
+#if defined(ZCSR_RUNTIME_WITH_SETTINGS_PAGE)
+    /* The settings-page DPI multiplier applies on top of the host surface DPI;
+     * module views and the overlay view both read this single source next frame.
+     * 中文：设置页 DPI 倍率叠乘在主机表面 DPI 之上；下一帧 module 视图与 overlay 视图都读取
+     * 这一单一来源。 */
+    dpi *= (float)g_biz.dpi_multiplier;
+    if (dpi < 0.25f) dpi = 0.25f;
+    if (dpi > 6.0f) dpi = 6.0f;
+#endif
     return dpi;
+}
+
+/* Surface focus callback: a lost-focus event drops every active session gesture
+ * preview and restores input ownership (DEC-INPUT-ARBITRATION). Repeated OS
+ * events are tolerated; the callback must not tear down the surface reentrantly.
+ * 中文：表面焦点回调：失焦事件丢弃各 session 活跃手势预览并恢复输入归属。容忍 OS 重复事件；
+ * 回调内不得重入销毁表面。 */
+static void shell_surface_focus(zcsr_surface* surface, zcsr_focus_event event, void* user) {
+    (void)surface;
+    (void)user;
+    if (event == ZCSR_FOCUS_LOST) {
+        zcsr_runtime_shell_session_notify_focus_lost();
+    }
 }
 
 bool zcsr_runtime_shell_key_down(zcsr_keycode key) {
@@ -381,6 +448,164 @@ static ShellFrameHost w_frame_host;
 static zcsr_frame_loop* w_frame_loop = NULL;
 static zcsr_task_scheduler* w_tasks = NULL;
 
+/* ================================================================== */
+/*  Host-owned document-bound RuntimeSession registry                 */
+/* ================================================================== */
+
+#define SHELL_SESSION_MAX 16u
+/* Retired slots hold sessions already shut down and removed from the active
+ * registry. The UIM session id is derived from the session object pointer, so
+ * keeping the shut-down block alive (rather than freeing it at close) prevents a
+ * later reopen from recycling the same address and handing back an identical
+ * id. Retired blocks are destroyed together with the active registry at
+ * shutdown_all. 中文：退役槽位存放已关闭并移出活动注册表的 session。UIM session id 由对象指针
+ * 派生；close 时保留已关闭内存块（而非立即释放），可避免后续重开复用同一地址、回退相同 id。
+ * 退役块在 shutdown_all 时与活动注册表一并销毁。 */
+#define SHELL_RETIRED_MAX 16u
+/* Holds a UIR project path (UIR_PROJECT_PATH_CAP 600); ids longer than this are
+ * rejected by the caller's id choice, not silently truncated.
+ * 中文：容纳 UIR 项目路径（UIR_PROJECT_PATH_CAP 600）；超长 id 应由调用方选择，不在此静默截断。 */
+#define SHELL_SESSION_ID_CAP 640u
+
+typedef struct ShellSessionEntry {
+    char document_id[SHELL_SESSION_ID_CAP];
+    UIM_RuntimeSession *session;
+} ShellSessionEntry;
+
+static ShellSessionEntry g_shell_sessions[SHELL_SESSION_MAX];
+static ShellSessionEntry g_retired_sessions[SHELL_RETIRED_MAX];
+
+static void shell_retire_session(UIM_RuntimeSession *session) {
+    size_t i;
+    for (i = 0u; i < SHELL_RETIRED_MAX; ++i) {
+        if (g_retired_sessions[i].session == NULL) {
+            g_retired_sessions[i].session = session;
+            return;
+        }
+    }
+    /* Ring full: destroy the oldest retired block in place. 中文：退役环已满：就地销毁最旧块。 */
+    uim_runtime_session_destroy(g_retired_sessions[0].session);
+    g_retired_sessions[0].session = NULL;
+    for (i = 1u; i < SHELL_RETIRED_MAX; ++i) {
+        g_retired_sessions[i - 1u] = g_retired_sessions[i];
+    }
+    g_retired_sessions[SHELL_RETIRED_MAX - 1u].session = session;
+}
+
+static void shell_destroy_retired(void) {
+    size_t i;
+    for (i = 0u; i < SHELL_RETIRED_MAX; ++i) {
+        if (g_retired_sessions[i].session != NULL) {
+            uim_runtime_session_destroy(g_retired_sessions[i].session);
+            g_retired_sessions[i].session = NULL;
+            g_retired_sessions[i].document_id[0] = '\0';
+        }
+    }
+}
+
+static ShellSessionEntry *shell_session_find(const char *document_id) {
+    size_t i;
+    if (document_id == NULL || document_id[0] == '\0') return NULL;
+    for (i = 0u; i < SHELL_SESSION_MAX; ++i) {
+        if (g_shell_sessions[i].session != NULL &&
+            strcmp(g_shell_sessions[i].document_id, document_id) == 0) {
+            return &g_shell_sessions[i];
+        }
+    }
+    return NULL;
+}
+
+struct UIM_RuntimeSession *zcsr_runtime_shell_session_open(const char *document_id,
+                                                           struct UIM_ComponentManager *manager,
+                                                           uint64_t initial_layout_revision,
+                                                           const void *page_hooks) {
+    ShellSessionEntry *slot = NULL;
+    uim_RuntimeSessionConfig cfg;
+    UIM_RuntimeSession *session = NULL;
+    size_t i;
+
+    if (document_id == NULL || document_id[0] == '\0') return NULL;
+    if (strlen(document_id) >= SHELL_SESSION_ID_CAP) return NULL;
+
+    /* Reuse the existing session for this document id; no second session.
+     * 中文：复用该 document id 已有的 session，不创建第二份。 */
+    {
+        ShellSessionEntry *existing = shell_session_find(document_id);
+        if (existing != NULL) return existing->session;
+    }
+    for (i = 0u; i < SHELL_SESSION_MAX; ++i) {
+        if (g_shell_sessions[i].session == NULL) { slot = &g_shell_sessions[i]; break; }
+    }
+    if (slot == NULL) return NULL;
+
+    memset(&cfg, 0, sizeof(cfg));
+    cfg.document_id = document_id;
+    cfg.initial_layout_revision = initial_layout_revision;
+    cfg.manager = (UIM_ComponentManager *)manager;
+    cfg.initial_page = uim_PAGE_INVALID;
+    cfg.page_hooks = (const uim_PageContainerHooks *)page_hooks;
+
+    if (uim_runtime_session_create(&cfg, &session) != uim_OK || session == NULL) {
+        return NULL;
+    }
+    snprintf(slot->document_id, sizeof(slot->document_id), "%s", document_id);
+    slot->session = session;
+    return session;
+}
+
+struct UIM_RuntimeSession *zcsr_runtime_shell_session_get(const char *document_id) {
+    ShellSessionEntry *entry = shell_session_find(document_id);
+    return entry == NULL ? NULL : entry->session;
+}
+
+bool zcsr_runtime_shell_session_close(const char *document_id) {
+    ShellSessionEntry *entry = shell_session_find(document_id);
+    if (entry == NULL) return false;
+    uim_runtime_session_shutdown(entry->session);
+    /* Move the shut-down session to the retired set instead of freeing the
+     * block, so a reopened session cannot recycle this pointer-derived id.
+     * 中文：已关闭 session 移入退役集而非立即释放，避免重开复用该指针派生的 id。 */
+    shell_retire_session(entry->session);
+    entry->session = NULL;
+    entry->document_id[0] = '\0';
+    return true;
+}
+
+void zcsr_runtime_shell_shutdown_all_sessions(void) {
+    size_t i;
+    for (i = 0u; i < SHELL_SESSION_MAX; ++i) {
+        if (g_shell_sessions[i].session != NULL) {
+            uim_runtime_session_shutdown(g_shell_sessions[i].session);
+            uim_runtime_session_destroy(g_shell_sessions[i].session);
+            g_shell_sessions[i].session = NULL;
+            g_shell_sessions[i].document_id[0] = '\0';
+        }
+    }
+    shell_destroy_retired();
+}
+
+void zcsr_runtime_shell_session_notify_focus_lost(void) {
+    size_t i;
+    for (i = 0u; i < SHELL_SESSION_MAX; ++i) {
+        if (g_shell_sessions[i].session != NULL) {
+            (void)uim_edit_on_focus_lost(g_shell_sessions[i].session);
+        }
+    }
+}
+
+void zcsr_runtime_shell_session_notify_pointer_capture_lost(void) {
+    size_t i;
+    for (i = 0u; i < SHELL_SESSION_MAX; ++i) {
+        if (g_shell_sessions[i].session != NULL) {
+            (void)uim_edit_on_pointer_capture_lost(g_shell_sessions[i].session);
+        }
+    }
+}
+
+float zcsr_runtime_shell_dpi_scale(void) {
+    return runtime_dpi_scale();
+}
+
 static bool shell_frame_init(void* host, void* user) {
     ShellFrameHost* h = (ShellFrameHost*)host;
     const zcsr_runtime_shell_module* m = (const zcsr_runtime_shell_module*)user;
@@ -411,9 +636,6 @@ zcsr_task_scheduler* zcsr_runtime_shell_tasks(void) {
 
 static int  w_active_module = -1;   /* -1 = home screen */
 static bool w_settings_open = false;
-#if defined(ZCSR_RUNTIME_WITH_SETTINGS_PAGE)
-static zcsr_keycode w_settings_last_key = ZCSR_KEY_NONE; /* test observation only */
-#endif
 static int  w_cw = SHELL_W, w_ch = SHELL_H;
 static int  w_startup_w = SHELL_W, w_startup_h = SHELL_H;
 static unsigned char w_prev_mouse_buttons = 0;
@@ -471,100 +693,6 @@ static void home_back_rect(float* x, float* y, float* bw, float* bh) {
 /*  Settings apply / reset / overlay open-close                        */
 /* ================================================================== */
 #if defined(ZCSR_RUNTIME_WITH_SETTINGS_PAGE)
-static void apply_settings(void) {
-    int mode = g_video[V_MODE].value;
-    zcsr_window_mode wm = ZCSR_WINDOW_WINDOWED;
-    if (mode == 1) wm = ZCSR_WINDOW_BORDERLESS;
-    else if (mode == 2) wm = ZCSR_WINDOW_FULLSCREEN;
-    zcsr_surface_set_mode(w_surface, wm);
-    zcsr_log_write(ZCSR_LOG_LEVEL_INFO, "shell", "[apply] display mode: %s\n", mode_opts[mode]);
-
-    if (mode == 0) {
-        static const int rw[] = { 1280, 1600, 1920, 2560, 3840 };
-        static const int rh[] = { 720, 900, 1080, 1440, 2160 };
-        int ri = g_video[V_RESOLUTION].value;
-        zcsr_surface_set_client_size(w_surface, rw[ri], rh[ri]);
-        zcsr_log_write(ZCSR_LOG_LEVEL_INFO, "shell", "[apply] resolution: %dx%d\n", rw[ri], rh[ri]);
-    }
-
-    {
-        int di = g_video[V_DISPLAY].value;
-        if (di < g_display_count) {
-            zcsr_display_info info;
-            if (zcsr_display_get(di, &info)) {
-                zcsr_surface_move_to_display(w_surface, info.id);
-                zcsr_log_write(ZCSR_LOG_LEVEL_INFO, "shell", "[apply] display: %s\n", info.name);
-            }
-        }
-    }
-
-    zcsr_gl_set_vsync(w_renderer, g_video[V_VSYNC].toggle_value);
-    zcsr_log_write(ZCSR_LOG_LEVEL_INFO, "shell", "[apply] vsync: %s\n", g_video[V_VSYNC].toggle_value ? "On" : "Off");
-
-    zcsr_log_write(ZCSR_LOG_LEVEL_INFO, "shell", "[apply] interface: settings opacity %.0f%% dim %.0f%%\n",
-           g_interface[I_OPACITY].slider_value, g_interface[I_DIM].slider_value);
-
-    /* Texture Quality previously stored only an index; now it changes the
-     * default sampler: Low -> GL_NEAREST (pixel art / bandwidth saving),
-     * Medium and above -> GL_LINEAR. It affects textures created afterward;
-     * existing textures keep their own settings (atlas/panel FBOs specify
-     * their own).
-     * 中文对照：Texture Quality 以前只是存索引；现在真正改默认采样：Low -> GL_NEAREST
-     * （像素风/省带宽），Medium 及以上 -> GL_LINEAR。只影响此后创建的纹理，已有纹理保持
-     * 各自设置（atlas/panel FBO 自己指定）。 */
-    {
-        static const char* tex_names[] = { "Low", "Medium", "High", "Ultra" };
-        int ti = g_graphics[G_TEXTURE].value;
-        bool linear = (ti > 0);
-        zcsr_gl_set_texture_filter_default(w_renderer, linear);
-        zcsr_log_write(ZCSR_LOG_LEVEL_INFO, "shell", "[apply] texture quality: %s -> default filter %s\n",
-               tex_names[ti < 0 || ti > 3 ? 0 : ti], linear ? "LINEAR" : "NEAREST");
-    }
-
-    {
-        int cw = 0, ch = 0;
-        zcsr_surface_get_client_size(w_surface, &cw, &ch);
-        if (cw > 0 && ch > 0) { w_cw = cw; w_ch = ch; }
-        zcsr_log_write(ZCSR_LOG_LEVEL_INFO, "shell", "[apply] client size now %dx%d\n", w_cw, w_ch);
-    }
-
-    zcsr_log_write(ZCSR_LOG_LEVEL_INFO, "shell", "[apply] graphics/audio values applied (pipeline print-only)\n");
-    zcsr_log_write(ZCSR_LOG_LEVEL_INFO, "shell", "[apply] ---\n");
-}
-
-static void reset_defaults(void) {
-    g_video[V_DISPLAY].value    = 0;
-    g_video[V_MODE].value       = 0; /* Windowed */
-    g_video[V_RESOLUTION].value = 0;
-    g_video[V_REFRESH].value    = 0;
-    g_video[V_VSYNC].toggle_value   = true;
-    g_video[V_FRAMELIMIT].value = 4;
-    g_video[V_BRIGHTNESS].slider_value = 50.0f;
-    g_video[V_FOV].slider_value     = 90.0f;
-    g_video[V_SHARPNESS].slider_value = 50.0f;
-
-    g_graphics[G_PRESET].value  = 2;
-    g_graphics[G_TEXTURE].value = 2;
-    g_graphics[G_SHADOW].value  = 2;
-    g_graphics[G_AA].value      = 1;
-    g_graphics[G_EFFECTS].value = 1;
-    g_graphics[G_POST].value    = 1;
-    g_graphics[G_VIEWDIST].slider_value = 70.0f;
-
-    g_audio[A_MASTER].slider_value = 80.0f;
-    g_audio[A_MUSIC].slider_value  = 60.0f;
-    g_audio[A_SFX].slider_value    = 90.0f;
-    g_audio[A_VOICE].slider_value  = 100.0f;
-    g_audio[A_OUTPUT].value = 0;
-    g_audio[A_INPUT].value  = 0;
-
-    g_interface[I_OPACITY].slider_value = 100.0f;
-    g_interface[I_DIM].slider_value = 62.0f;
-
-    zcsr_game_settings_reset(w_settings);
-    zcsr_log_write(ZCSR_LOG_LEVEL_INFO, "shell", "[reset] defaults restored\n");
-}
-
 /* Makes sure the offscreen panel texture exists at the overlay layout size. 中文：确保离屏 panel texture 按 overlay layout 尺寸存在。 */
 static void panel_tex_ensure(void) {
     int px, py, pw, ph;
@@ -586,20 +714,37 @@ static void panel_tex_ensure(void) {
 static void open_settings_overlay(void) {
     int px, py, pw, ph;
     layout_settings_overlay(&px, &py, &pw, &ph);
+    uim_settings_page_v2_set_bounds(&w_v2_page, px, py, pw, ph);
+    uim_settings_page_v2_set_dpi_scale(&w_v2_page, runtime_dpi_scale());
     panel_tex_ensure();
     w_settings_open = true;
     zcsr_log_write(ZCSR_LOG_LEVEL_INFO, "shell", "[shell] settings open\n");
 }
 
 static void close_settings(bool apply) {
-    if (apply) {
-        zcsr_game_settings_apply(w_settings);
-        apply_settings();
-    } else {
-        zcsr_game_settings_cancel(w_settings);
-    }
+    if (apply) (void)uim_settings_page_v2_apply(&w_v2_page);
+    else (void)uim_settings_page_v2_cancel(&w_v2_page);
     w_settings_open = false;
     zcsr_log_write(ZCSR_LOG_LEVEL_INFO, "shell", "[shell] settings closed (%s)\n", apply ? "applied" : "cancelled");
+}
+
+static void reset_settings_page(void) {
+    (void)uim_settings_page_v2_reset(&w_v2_page);
+}
+
+/* Map the engine keycode to the neutral v2 page key code. 中文：把 engine keycode 映射到
+ * v2 页面中性按键码。 */
+static uim_SettingsPageKey map_settings_key(zcsr_keycode key) {
+    switch (key) {
+        case ZCSR_KEY_ARROW_UP:     return UIM_SETTINGS_KEY_UP;
+        case ZCSR_KEY_ARROW_DOWN:   return UIM_SETTINGS_KEY_DOWN;
+        case ZCSR_KEY_ARROW_LEFT:   return UIM_SETTINGS_KEY_LEFT;
+        case ZCSR_KEY_ARROW_RIGHT:  return UIM_SETTINGS_KEY_RIGHT;
+        case ZCSR_KEY_ENTER:  return UIM_SETTINGS_KEY_ENTER;
+        case ZCSR_KEY_ESCAPE:  return UIM_SETTINGS_KEY_ESCAPE;
+        case ZCSR_KEY_TAB:    return UIM_SETTINGS_KEY_TAB;
+        default:              return UIM_SETTINGS_KEY_ENTER;
+    }
 }
 
 bool zcsr_runtime_shell_test_settings_open(void) {
@@ -607,23 +752,72 @@ bool zcsr_runtime_shell_test_settings_open(void) {
 }
 
 int zcsr_runtime_shell_test_settings_tab(void) {
-    return w_settings ? zcsr_game_settings_active_tab(w_settings) : -1;
+    return w_settings_open ? uim_settings_page_v2_active_tab(&w_v2_page) : -1;
 }
 
-int zcsr_runtime_shell_test_settings_last_key(void) {
-    return (int)w_settings_last_key;
+bool zcsr_runtime_shell_test_settings_dirty(void) {
+    return uim_settings_page_v2_is_dirty(&w_v2_page);
 }
 
-int zcsr_runtime_shell_test_settings_video_value(int index) {
-    if (index < 0 || index >= V_COUNT) return -1;
-    return g_video[index].value;
+double zcsr_runtime_shell_test_settings_dpi_multiplier(void) {
+    return g_biz.dpi_multiplier;
 }
 
-void zcsr_runtime_shell_test_settings_set_video_value(int index, int value) {
-    if (index < 0 || index >= V_COUNT) return;
-    g_video[index].value = value;
+double zcsr_runtime_shell_test_settings_master_gain(void) {
+    return g_biz.master;
 }
-#endif /* ZCSR_RUNTIME_WITH_SETTINGS_PAGE: apply/open/close */
+
+int zcsr_runtime_shell_test_settings_apply_count(void) {
+    return g_biz.apply_count;
+}
+
+/* Number of real enumerated output endpoints (excluding the system Default slot
+ * at index 0); total dropdown options = this count + 1. 中文：真实枚举端点数量（不含默认槽）；
+ * 下拉总选项 = 数量 + 1。 */
+int zcsr_runtime_shell_test_settings_output_device_count(void) {
+    return g_outdev_count;
+}
+
+/* Committed output-device dropdown index (0 = system default). 中文：已提交输出设备下拉索引。 */
+int zcsr_runtime_shell_test_settings_output_device_index(void) {
+    return g_biz.output;
+}
+
+/* Copy the endpoint id mapped to a dropdown index into `out` (empty string for
+ * Default). Returns false on out-of-range / NULL buffer. 中文：拷贝索引映射的端点 ID；
+ * 默认项为空串，越界返回 false。 */
+bool zcsr_runtime_shell_test_settings_output_device_endpoint(int idx, char *out, size_t cap) {
+    const char *ep;
+    if (out == NULL || cap == 0) return false;
+    ep = shell_outdev_endpoint_id(idx);
+    if (ep == NULL) { out[0] = '\0'; return idx == 0; }
+    snprintf(out, cap, "%s", ep);
+    return true;
+}
+
+void zcsr_runtime_shell_test_settings_output_device_inject(const char *const *ids,
+                                                           const char *const *names, int count) {
+    int i, n;
+    if (ids == NULL || names == NULL || count <= 0) return;
+    n = (count > SHELL_OUTDEV_MAX) ? SHELL_OUTDEV_MAX : count;
+    g_outdev_count = n;
+    for (i = 0; i < n; ++i) {
+        snprintf(g_outdev[i].id, sizeof(g_outdev[i].id), "%s", ids[i] != NULL ? ids[i] : "");
+        snprintf(g_outdev[i].name, sizeof(g_outdev[i].name), "%.127s",
+                 names[i] != NULL ? names[i] : "");
+        g_outdev[i].is_default = 0;
+    }
+    shell_output_devices_into_page();
+}
+
+int zcsr_runtime_shell_test_settings_output_device_option_rc(void) {
+    return g_outdev_options_rc;
+}
+
+void zcsr_runtime_shell_test_settings_apply(void) {
+    if (w_settings_open) (void)uim_settings_page_v2_apply(&w_v2_page);
+}
+#endif /* ZCSR_RUNTIME_WITH_SETTINGS_PAGE: v2 open/close/test hooks */
 
 /* ================================================================== */
 /*  Rendering: home screen / module chrome / settings overlay          */
@@ -692,114 +886,50 @@ static void render_module_chrome(zcsr_gl_renderer* r, int mx, int my, int module
     }
 }
 
-/* Renders the settings overlay over the (already queued) page content. The sprite
- * queue is one batch, so the page is flushed to the window FIRST; the panel is then
- * drawn into the offscreen texture (queue is empty at that point), and finally the
- * dim layer + composite sprite are queued for the caller's final flush. All public
- * renderer APIs, all shell-internal.
- * 中文：在已入队的 page content 之上渲染 settings overlay。sprite queue 是一批，所以 page 先
- * flush 到 window；然后 panel 画进离屏纹理（此时队列为空）；最后 dim layer + composite sprite 排入
- * 调用方最终 flush。所有公开 renderer API 都由 shell 内部使用。 */
+/* Renders the v2 document-driven settings overlay over the (already queued)
+ * page content. The panel goes through the UIM -> Paint chain (UIPageView); the
+ * offscreen texture is only reused to composite at the adjustable opacity.
+ * 中文：在已入队的 page content 之上渲染 v2 文档驱动设置 overlay。panel 经 UIM -> Paint 链
+ * （UIPageView）绘制；离屏纹理仅用于按可调透明度 composite。 */
 #if defined(ZCSR_RUNTIME_WITH_SETTINGS_PAGE)
 static void render_settings_overlay(zcsr_gl_renderer* r) {
     int px, py, pw, ph;
     float dim, opacity;
 
     layout_settings_overlay(&px, &py, &pw, &ph);
-    dim = g_interface[I_DIM].slider_value * 0.01f;
-    opacity = g_interface[I_OPACITY].slider_value * 0.01f;
+    dim = (float)(g_biz.dim * 0.01);
+    opacity = (float)(g_biz.opacity * 0.01);
 
-    if (w_panel_tex == 0 || w_panel_tex_w != pw || w_panel_tex_h != ph) {
-        panel_tex_ensure();
-    }
+    uim_settings_page_v2_set_bounds(&w_v2_page, px, py, pw, ph);
+    uim_settings_page_v2_set_dpi_scale(&w_v2_page, runtime_dpi_scale());
+    uim_settings_page_v2_update(&w_v2_page);
 
-    if (w_panel_tex == 0 || opacity >= 0.99f) {
-        /* Opaque content (default 100%) draws directly to the window: it
-         * skips the FBO round trip and one texture-sampling layer; text is the
-         * pixels themselves, with no "flicker/slow frame on switch" appearance.
-         * Offscreen compositing is used only when the player lowers Interface
-         * Settings Opacity.
-         * 中文对照：不透明（默认 100%）直接画在窗口上，省掉 FBO 往返和一层纹理采样；文字
-         * 就是像素本身，不存在切换时糊一下/慢一帧的观感。只有玩家调低 Interface Settings
-         * Opacity 时才走离屏 compositing。 */
+    if (w_panel_tex == 0 || w_panel_tex_w != pw || w_panel_tex_h != ph) panel_tex_ensure();
+
+    if (w_panel_tex == 0 || opacity >= 0.995f) {
+        /* Opaque content (default 100%) draws straight to the window through the
+         * Paint chain; the FBO round trip only runs when the panel is faded.
+         * 中文：不透明（默认 100%）经 Paint 链直画窗口；仅当 panel 调淡时才走 FBO 往返。 */
         zcsr_gl_flush(r);
         zcsr_gl_fill_rect(r, 0.0f, 0.0f, (float)w_cw, (float)w_ch, 0.0f, 0.0f, 0.0f, dim);
-        zcsr_game_settings_set_bounds(w_settings, px, py, pw, ph);
-        zcsr_game_settings_render(w_settings, r);
+        (void)uim_settings_page_v2_render(&w_v2_page, w_v2_view, r, px, py, pw, ph);
         return;
     }
 
-    /* 1) page content -> window. 中文：1) page content -> window */
     zcsr_gl_flush(r);
-
-    /* 2) dim layer over the page -> window. 中文：2) page 上的 dim layer -> window */
     zcsr_gl_fill_rect(r, 0.0f, 0.0f, (float)w_cw, (float)w_ch, 0.0f, 0.0f, 0.0f, dim);
     zcsr_gl_flush(r);
 
-    /* 3) panel -> offscreen texture (rendered from (0,0,pw,ph); queue is empty here). 中文：3) panel -> 离屏纹理（从 (0,0,pw,ph) 渲染；此处队列为空） */
-    zcsr_game_settings_set_bounds(w_settings, 0, 0, pw, ph);
     zcsr_gl_set_target(r, w_panel_tex);
     zcsr_gl_fill_rect(r, 0.0f, 0.0f, (float)pw, (float)ph, 0.0f, 0.0f, 0.0f, 1.0f);
-    zcsr_game_settings_render(w_settings, r);
+    (void)uim_settings_page_v2_render(&w_v2_page, w_v2_view, r, 0, 0, pw, ph);
     zcsr_gl_flush(r);
     zcsr_gl_set_target(r, 0);
 
-    /* 4) composite at the adjustable opacity (queued; caller flushes).
-     * FBO round-trip flip: the panel was rendered into the texture with the
-     * renderer's y-down projection, so the image's TOP row sits at texture v=1
-     * while a sprite quad samples its top edge at v0 — flip v to draw upright.
-     * 中文：4) 按可调透明度 composite（已入队，由调用方 flush）。FBO 往返翻转：panel 以 renderer 的
-     * y-down projection 画进纹理，图像顶行位于 texture v=1，而 sprite quad 从 v0 采样顶边；翻转
-     * v 才能 upright。 */
     zcsr_gl_queue_atlas_sprite(r, w_panel_tex,
                                (float)px, (float)py, (float)pw, (float)ph,
                                0.0f, 1.0f, 1.0f, 0.0f,
                                1.0f, 1.0f, 1.0f, opacity);
-
-    /* Offscreen rendering moved bounds to (0,0): restore window coordinates,
-     * otherwise next-frame mouse hit testing would shift again.
-     * 中文对照：离屏渲染把 bounds 挪到 (0,0)；交还成窗口坐标，否则下一帧鼠标命中会再偏一次。 */
-    zcsr_game_settings_set_bounds(w_settings, px, py, pw, ph);
-}
-#endif /* ZCSR_RUNTIME_WITH_SETTINGS_PAGE: overlay render */
-
-#if defined(ZCSR_RUNTIME_WITH_SETTINGS_PAGE)
-/* The four setting-page tabs point to the same static data
- * (g_video/g_graphics/g_audio/g_interface). Both the runtime shell and the
- * embedded editor page use this function, so the two setting copies do not
- * drift apart.
- * 中文对照：设置页的四张 tab 指向同一份静态数据；runtime shell 和编辑器内嵌页都用这个
- * 函数，避免两份设置数据各自漂移。 */
-static void build_setting_tabs(void) {
-    init_display_list();
-    init_items();
-    w_tabs[0] = (zcsr_game_settings_tab){ .name="Video",     .items=g_video,     .count=V_COUNT };
-    w_tabs[1] = (zcsr_game_settings_tab){ .name="Graphics",  .items=g_graphics,  .count=G_COUNT };
-    w_tabs[2] = (zcsr_game_settings_tab){ .name="Audio",     .items=g_audio,     .count=A_COUNT };
-    w_tabs[3] = (zcsr_game_settings_tab){ .name="Interface", .items=g_interface, .count=I_COUNT };
-}
-
-zcsr_game_settings* zcsr_runtime_shell_settings_create(void* buf, size_t bytes,
-                                               int x, int y, int w, int h) {
-    /* Panel size uses the 96-DPI design value; only the scale factor is
-     * handed to the page here. Text and row height scale with dpi_scale, and
-     * pointer coordinates are already in device pixels, so hit testing stays
-     * consistent.
-     * 中文对照：panel 尺寸按 96-DPI 设计值给出，这里只把倍率交给页面；文字与行高随
-     * dpi_scale 一起放大，指针坐标本来就在设备像素里，所以命中依旧一致。 */
-    float dpi = runtime_dpi_scale();
-    zcsr_game_settings_config cfg = {
-        .tabs        = w_tabs,
-        .tab_count   = 4,
-        .x           = x,
-        .y           = y,
-        .width       = w,
-        .height      = h,
-        .item_height = (int)(34.0f * dpi + 0.5f),
-        .text_scale  = dpi,
-    };
-    build_setting_tabs();
-    return zcsr_game_settings_create(buf, bytes, &cfg);
 }
 #else
 /* No page manager: the shell owns no settings page and exposes no SETTINGS
@@ -906,10 +1036,6 @@ int zcsr_runtime_shell_run(const zcsr_runtime_shell_module* modules, int module_
            module_count);
 #endif
 
-#if defined(ZCSR_RUNTIME_WITH_SETTINGS_PAGE)
-    build_setting_tabs();
-#endif
-
     w_surface = zcsr_surface_create(shell_title,
                                     (zcsr_rect){ 80, 80, w_startup_w, w_startup_h });
     if (!w_surface) { zcsr_log_write(ZCSR_LOG_LEVEL_ERROR, "shell", "FAIL: no surface\n"); return 1; }
@@ -923,6 +1049,7 @@ int zcsr_runtime_shell_run(const zcsr_runtime_shell_module* modules, int module_
         zcsr_log_write(ZCSR_LOG_LEVEL_ERROR, "shell", "WARN: windowed mode switch failed\n");
     }
     zcsr_surface_set_client_size(w_surface, w_startup_w, w_startup_h);
+    zcsr_surface_set_focus_callback(w_surface, shell_surface_focus, NULL);
 
     w_renderer = zcsr_gl_create(w_surface, renderer_buf, sizeof(renderer_buf));
     w_frame_host.renderer = w_renderer;
@@ -969,24 +1096,30 @@ int zcsr_runtime_shell_run(const zcsr_runtime_shell_module* modules, int module_
     if (w_cw <= 0 || w_ch <= 0) { w_cw = w_startup_w; w_ch = w_startup_h; }
 
 #if defined(ZCSR_RUNTIME_WITH_SETTINGS_PAGE)
-    w_settings = zcsr_runtime_shell_settings_create(settings_buf, sizeof(settings_buf),
-                                             200, 90, 880, 540);
-    if (!w_settings) { zcsr_log_write(ZCSR_LOG_LEVEL_ERROR, "shell", "FAIL: settings create\n"); exit_code = 1; goto cleanup; }
-
-    /* Geometry overrides written when the editor exits edit mode are read back
-     * from the same file by the runtime: a button moved in the editor really
-     * appears in the game, instead of staying in the editor session. If the file
-     * is missing, the formula layout is kept.
-     * 中文对照：编辑器退出编辑态写下的几何覆盖，运行时读回同一个文件；在编辑器里挪过的按钮
-     * 真的出现在游戏里，而不是只留在编辑器会话。文件缺失就保持 formula layout。 */
     {
-        const char* layout_path = getenv("ZCSR_LAYOUT_PATH");
-        if (!layout_path || !layout_path[0]) layout_path = "settings_layout.txt";
-        if (zcsr_game_settings_load_overrides(w_settings, layout_path))
-            zcsr_log_write(ZCSR_LOG_LEVEL_INFO, "shell", "[settings] layout overrides loaded: %s\n", layout_path);
+        uim_SettingsPageCallbacks v2_cb;
+        memset(&v2_cb, 0, sizeof(v2_cb));
+        v2_cb.on_apply = host_on_apply;
+        v2_cb.action_exists = host_action_exists;
+        v2_cb.user = NULL;
+        /* Per §4.3: supply the DPI scale before init. 中文：先供 DPI 再初始化。 */
+        uim_settings_page_v2_set_dpi_scale(&w_v2_page, runtime_dpi_scale());
+        if (uim_settings_page_v2_init(&w_v2_page, &v2_cb) != uim_OK) {
+            zcsr_log_write(ZCSR_LOG_LEVEL_ERROR, "shell", "FAIL: settings v2 init\n");
+            exit_code = 1; goto cleanup;
+        }
+        w_v2_view = uipage_view_create();
+        if (w_v2_view == NULL) {
+            zcsr_log_write(ZCSR_LOG_LEVEL_ERROR, "shell", "FAIL: settings v2 view\n");
+            exit_code = 1; goto cleanup;
+        }
+        uipage_view_set_dpi_scale(w_v2_view, runtime_dpi_scale());
+        w_mixer = zcsr_mix_start();
+        shell_refresh_output_devices();
+        g_biz.output = shell_output_baseline_index();
+        shell_output_devices_into_page();
+        seed_settings_page();
     }
-
-    panel_tex_ensure();
 #endif
 
     /* A single module is the application main interface (editor/player): enter
@@ -997,7 +1130,7 @@ int zcsr_runtime_shell_run(const zcsr_runtime_shell_module* modules, int module_
     if (w_module_count == 1) w_active_module = 0;
 
 #if defined(ZCSR_RUNTIME_WITH_SETTINGS_PAGE)
-    zcsr_log_write(ZCSR_LOG_LEVEL_INFO, "shell", "Ready. window %dx%d, %d display(s)\n", w_cw, w_ch, g_display_count);
+    zcsr_log_write(ZCSR_LOG_LEVEL_INFO, "shell", "Ready. window %dx%d, settings v2 overlay\n", w_cw, w_ch);
 #else
     zcsr_log_write(ZCSR_LOG_LEVEL_INFO, "shell", "Ready. window %dx%d\n", w_cw, w_ch);
 #endif
@@ -1073,17 +1206,19 @@ int zcsr_runtime_shell_run(const zcsr_runtime_shell_module* modules, int module_
         /* ---- mouse routing ---- */
 #if defined(ZCSR_RUNTIME_WITH_SETTINGS_PAGE)
         if (w_settings_open) {
-            /* The page's own hit testing uses absolute window coordinates
-             * (all internal rectangles are s->x + offset), so they must be fed
-             * through unchanged here; px/py must not be subtracted again. A
-             * previous subtraction shifted every click to (-200,-90), so
-             * Apply/Cancel/Reset and tabs appeared unresponsive.
-             * 中文对照：页面自己的命中测试用绝对窗口坐标（内部所有 rectangle 都是 s->x +
-             * 偏移），所以这里必须原样喂入，不能再减一次 px/py；之前减了导致点击全部偏到
-             * (-200,-90)，表现为 Apply/Cancel/Reset 和 tab 点了没反应。 */
-            int maction = zcsr_game_settings_update_mouse(w_settings, &mst);
-            if (maction == 1) close_settings(true);
-            else if (maction == -1) close_settings(false);
+            /* The v2 page hit-tests against document-authoritative window
+             * coordinates, so the cursor position is fed through unchanged.
+             * 中文：v2 页按文档权威的窗口坐标命中；光标位置原样喂入，不再二次平移。 */
+            unsigned int pressed = (unsigned int)((mst.buttons & ~w_prev_mouse_buttons) |
+                                                  mst.pressed);
+            unsigned int released = (unsigned int)((~mst.buttons & w_prev_mouse_buttons) |
+                                                   mst.released);
+            uim_SettingsPointerAction pact;
+            if (pressed & ZCSR_MOUSE_LEFT) pact = UIM_SETTINGS_POINTER_DOWN;
+            else if (released & ZCSR_MOUSE_LEFT) pact = UIM_SETTINGS_POINTER_UP;
+            else pact = UIM_SETTINGS_POINTER_MOVE;
+            (void)uim_settings_page_v2_pointer(&w_v2_page, (float)mst.x, (float)mst.y,
+                                               pact, (mst.buttons & ZCSR_MOUSE_LEFT) ? 1 : 0);
         } else
 #endif
         {
@@ -1128,10 +1263,9 @@ int zcsr_runtime_shell_run(const zcsr_runtime_shell_module* modules, int module_
             if (ev.action != ZCSR_KEY_DOWN || ev.text) continue;
 #if defined(ZCSR_RUNTIME_WITH_SETTINGS_PAGE)
             if (w_settings_open) {
-                w_settings_last_key = ev.key; /* test observation: shell routed it */
-                if (ev.key == ZCSR_KEY_R) { reset_defaults(); continue; }
+                if (ev.key == ZCSR_KEY_R) { reset_settings_page(); continue; }
                 {
-                    int result = zcsr_game_settings_handle_key(w_settings, ev.key, ev.action);
+                    int result = uim_settings_page_v2_handle_key(&w_v2_page, map_settings_key(ev.key));
                     if (result == 1) close_settings(true);
                     else if (result == -1) close_settings(false);
                 }
@@ -1234,30 +1368,9 @@ int zcsr_runtime_shell_run(const zcsr_runtime_shell_module* modules, int module_
         zcsr_gl_flush(w_renderer);
         zcsr_gl_present(w_renderer);
 
-        /* The frame-rate limit now takes effect: remaining time is filled
-         * according to Video Frame Rate Limit. The previous unconditional
-         * sleep(16) made this setting decorative and hard-capped the limit to
-         * ~62fps.
-         * 中文对照：帧率上限真正生效，按 Video Frame Rate Limit 补足剩余时间；之前无条件
-         * sleep(16) 使设置项成为纯装饰，并把上限写死成 ~62fps。 */
-#if defined(ZCSR_RUNTIME_WITH_SETTINGS_PAGE)
-        {
-            static const int fps_targets[] = { 30, 60, 120, 144, 0 }; /* 0 = Unlimited */
-            int idx = g_video[V_FRAMELIMIT].value;
-            uint64_t now = zcsr_clock_now_ns();
-            uint64_t budget_ns = 0;
-            if (idx >= 0 && idx < 5 && fps_targets[idx] > 0)
-                budget_ns = 1000000000ull / (uint64_t)fps_targets[idx];
-            if (budget_ns > 0 && now - frame_start_ns < budget_ns) {
-                uint64_t left_ms = (budget_ns - (now - frame_start_ns)) / 1000000ull;
-                if (left_ms > 0) shell_sleep_ms((int)left_ms);
-            }
-            frame_start_ns = zcsr_clock_now_ns();
-        }
-#else
-        /* No settings page: leave pacing to vsync; no hidden fixed-rate sleep. 中文：无 settings page：节奏交给 vsync，不使用隐藏的固定速率 sleep。 */
+        /* Pacing is left to vsync; there is no hidden fixed-rate sleep.
+         * 中文：节奏交给 vsync，不使用隐藏的固定速率 sleep。 */
         frame_start_ns = zcsr_clock_now_ns();
-#endif
         ++w_frame;
     }
 
@@ -1267,11 +1380,17 @@ cleanup:
         zcsr_frame_loop_destroy(w_frame_loop);
         w_frame_loop = NULL;
     }
+    /* Close every Host-owned document-bound session after the module shutdown
+     * callbacks and before the renderer/surface teardown. Idempotent.
+     * 中文：模块关闭回调之后、渲染器/窗口销毁之前，关闭全部 Host 持有的文档绑定 session；幂等。 */
+    zcsr_runtime_shell_shutdown_all_sessions();
     zcsr_task_scheduler_destroy(w_tasks);
     w_tasks = NULL;
 #if defined(ZCSR_RUNTIME_WITH_SETTINGS_PAGE)
-    if (w_panel_tex != 0) zcsr_gl_texture_destroy(w_renderer, w_panel_tex);
-    if (w_settings) zcsr_game_settings_destroy(w_settings);
+    if (w_panel_tex != 0) { zcsr_gl_texture_destroy(w_renderer, w_panel_tex); w_panel_tex = 0; }
+    if (w_v2_view) { uipage_view_destroy(w_v2_view); w_v2_view = NULL; }
+    uim_settings_page_v2_destroy(&w_v2_page);
+    if (w_mixer) { zcsr_mix_stop(w_mixer); w_mixer = NULL; }
 #endif
     if (w_inputext) zcsr_input_ext_shutdown(w_inputext);
     if (w_renderer) zcsr_gl_destroy(w_renderer);

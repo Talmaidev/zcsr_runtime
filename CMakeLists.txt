@@ -95,22 +95,17 @@ enable_testing()
 if(NOT TARGET zcsr_glrender)
   add_subdirectory(${ZCSR_ENGINE_DIR} "${CMAKE_CURRENT_BINARY_DIR}/zcsr_engine")
 endif()
-if(ZCSR_RUNTIME_BUILD_PLAYER OR ZCSR_RUNTIME_WITH_SETTINGS_PAGE)
-  if(NOT TARGET zcsr_uim)
-    # Page manager is only built when this runtime explicitly opts into the
-    # settings page. Runtime's default configuration has no page manager source
-    # in its build graph at all unless a parent build requested it.
-    # 中文：仅当 runtime 显式选择 settings page 时才构建 page manager。runtime 默认配置的 build graph
-    # 中完全没有 page manager source，除非父构建请求它。
-    if(ZCSR_RUNTIME_WITH_SETTINGS_PAGE)
-      set(ZCSR_UIM_WITH_PAGE_MANAGER ON
-          CACHE BOOL "Build the optional UIM page manager target" FORCE)
-    elseif(NOT DEFINED ZCSR_UIM_WITH_PAGE_MANAGER)
-      set(ZCSR_UIM_WITH_PAGE_MANAGER OFF
-          CACHE BOOL "Build the optional UIM page manager target" FORCE)
-    endif()
-    add_subdirectory(${ZCSR_UIM_DIR} "${CMAKE_CURRENT_BINARY_DIR}/zcsr_uim")
-  endif()
+# Page Container (UIM zcsr_ui_page_manager) is a base runtime dependency: it is
+# always built and linked by the runtime shell and the player. The
+# ZCSR_RUNTIME_WITH_SETTINGS_PAGE option only toggles the optional settings
+# overlay assembly; it must NOT gate the page container itself
+# (DEC-PAGE-CONTAINER-STAY-UIM).
+# 中文：Page Container（UIM zcsr_ui_page_manager）是 runtime 基础依赖：始终构建并由 shell/player
+# 链接。ZCSR_RUNTIME_WITH_SETTINGS_PAGE 只切换可选 settings overlay 装配，不门控 page container 本身。
+set(ZCSR_UIM_WITH_PAGE_MANAGER ON
+    CACHE BOOL "Build the UIM page container target" FORCE)
+if(NOT TARGET zcsr_uim)
+  add_subdirectory(${ZCSR_UIM_DIR} "${CMAKE_CURRENT_BINARY_DIR}/zcsr_uim")
 endif()
 
 add_subdirectory(zcsr_task_scheduler)
@@ -158,20 +153,94 @@ add_test(NAME zcsr_runtime_shell_autoquit COMMAND zcsr_runtime_shell_autoquit_te
 set_tests_properties(zcsr_runtime_shell_autoquit PROPERTIES TIMEOUT 30
     LABELS "module;runtime;fast")
 
+# Headless Host session registry test: no window/GL surface required.
+# 中文：无头 Host session 注册表测试：不需要窗口/GL 表面。
+add_executable(zcsr_runtime_shell_sessions_test tests/test_runtime_shell_sessions.c)
+target_link_libraries(zcsr_runtime_shell_sessions_test PRIVATE zcsr_runtime_shell)
+add_test(NAME zcsr_runtime_shell_sessions COMMAND zcsr_runtime_shell_sessions_test)
+set_tests_properties(zcsr_runtime_shell_sessions PROPERTIES TIMEOUT 30
+    LABELS "module;runtime;fast")
+
+# Headless layout I/O + DPI supply test: unified revision round-trip, view DPI
+# supply at 125%/150%, input point/delta scaling. No window/GL surface.
+# 中文：无头布局 I/O 与 DPI 供给测试：统一修订值往返、视图 125%/150% DPI 供给、输入点位/位移
+# 换算；不需要窗口/GL 表面。
+# Headless hot-reload transaction: atomic commit CONFLICT / ACCEPTED / REJECTED,
+# revision guard, retire-release drain, and the external-reload flag.
+# 中文：无头热重载事务：原子提交 CONFLICT/ACCEPTED/REJECTED、revision 校验、退役释放排空与
+# 外部重载通知标志。
+add_executable(zcsr_runtime_shell_reload_test tests/test_runtime_shell_reload.c)
+target_link_libraries(zcsr_runtime_shell_reload_test PRIVATE
+    zcsr_runtime_shell zcsr_uim_project zcsr_uim_page_view zcsr_uim zcsr_assets)
+add_test(NAME zcsr_runtime_shell_reload COMMAND zcsr_runtime_shell_reload_test)
+set_tests_properties(zcsr_runtime_shell_reload PROPERTIES TIMEOUT 30
+    LABELS "module;runtime;fast")
+
+add_executable(zcsr_runtime_layout_io_test tests/test_runtime_layout_io.c)
+target_link_libraries(zcsr_runtime_layout_io_test PRIVATE
+    zcsr_uim_project zcsr_uim_page_view zcsr_uim zcsr_assets)
+add_test(NAME zcsr_runtime_layout_io COMMAND zcsr_runtime_layout_io_test)
+set_tests_properties(zcsr_runtime_layout_io PROPERTIES TIMEOUT 30
+    LABELS "module;runtime;fast")
+
+# Headless on-disk hot-reload end-to-end: atomic commit revision guard, in-place
+# swap, retire-release drain, view retired queue OK.
+# 中文：无头写盘热重载端到端：原子提交 revision 校验、就地换绑、退役释放排空、视图退役队列 OK。
+add_executable(zcsr_runtime_rebind_e2e_test tests/test_runtime_rebind_e2e.c)
+target_link_libraries(zcsr_runtime_rebind_e2e_test PRIVATE
+    zcsr_runtime_shell zcsr_uim_project zcsr_uim_page_view zcsr_uim zcsr_assets)
+add_test(NAME zcsr_runtime_rebind_e2e COMMAND zcsr_runtime_rebind_e2e_test)
+set_tests_properties(zcsr_runtime_rebind_e2e PROPERTIES TIMEOUT 30
+    LABELS "module;runtime;fast")
+
+# Headless reload controller guards: invalid fixture keeps old document, watcher
+# debounce/dedup/rescan, valid v2 in-place commit. 中文：无头重载控制器守卫：非法档保旧、
+# 监视防抖/去重/重扫、合法 v2 就地提交。
+add_executable(zcsr_runtime_reload_guards_test tests/test_runtime_reload_guards.c
+    ${CMAKE_CURRENT_SOURCE_DIR}/player/player_reload.c)
+target_include_directories(zcsr_runtime_reload_guards_test PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/player)
+target_link_libraries(zcsr_runtime_reload_guards_test PRIVATE
+    zcsr_runtime_shell zcsr_uim_project zcsr_uim_page_view zcsr_uim zcsr_assets)
+add_test(NAME zcsr_runtime_reload_guards COMMAND zcsr_runtime_reload_guards_test)
+set_tests_properties(zcsr_runtime_reload_guards PROPERTIES TIMEOUT 30
+    LABELS "module;runtime;fast")
+
+# Headless view retired-texture fence seam: fence-ordered one-shot release, pending
+# count monotonic, repeated drain no repeat. 中文：无头视图退役纹理 fence seam：按 fence 顺序一次性
+# 释放、计数单调、重复 drain 不重复释放。
+add_executable(zcsr_runtime_view_retired_test tests/test_runtime_view_retired.c)
+target_link_libraries(zcsr_runtime_view_retired_test PRIVATE
+    zcsr_uim_page_view zcsr_uim zcsr_assets)
+add_test(NAME zcsr_runtime_view_retired COMMAND zcsr_runtime_view_retired_test)
+set_tests_properties(zcsr_runtime_view_retired PROPERTIES TIMEOUT 30
+    LABELS "module;runtime;fast")
+
 if(ZCSR_RUNTIME_WITH_SETTINGS_PAGE)
-  # Shell-level settings keyboard routing: S/R/Esc/Tab/arrows are queued into
-  # the shell's zcsr_input ring, not passed directly to the page handler.
-  # 中文：shell 级 settings keyboard routing：S/R/Esc/Tab/箭头排入 shell 的 zcsr_input ring，不直接
-  # 传给 page handler。
-  add_executable(zcsr_runtime_shell_settings_keys_test tests/test_runtime_shell_settings_keys.c)
-  target_compile_definitions(zcsr_runtime_shell_settings_keys_test PRIVATE
+  # Shell-level v2 document-driven settings overlay routing: S/R/Esc/Tab/arrows
+  # are queued into the shell's zcsr_input ring, and the Apply stage dispatches
+  # through the real on_apply callback to the engine APIs.
+  # 中文：shell 级 v2 文档驱动设置 overlay 路由：S/R/Esc/Tab/箭头排入 shell 的 zcsr_input ring，
+  # Apply 阶段经真实 on_apply 回调分派到 engine API。
+  add_executable(zcsr_runtime_shell_settings_v2_test tests/test_runtime_shell_settings_v2.c)
+  target_compile_definitions(zcsr_runtime_shell_settings_v2_test PRIVATE
       ZCSR_RUNTIME_WITH_SETTINGS_PAGE=1)
-  target_link_libraries(zcsr_runtime_shell_settings_keys_test PRIVATE zcsr_runtime_shell)
-  add_test(NAME zcsr_runtime_shell_settings_keys COMMAND zcsr_runtime_shell_settings_keys_test)
-  set_tests_properties(zcsr_runtime_shell_settings_keys PROPERTIES TIMEOUT 30
+  target_link_libraries(zcsr_runtime_shell_settings_v2_test PRIVATE zcsr_runtime_shell)
+  add_test(NAME zcsr_runtime_shell_settings_v2 COMMAND zcsr_runtime_shell_settings_v2_test)
+  set_tests_properties(zcsr_runtime_shell_settings_v2 PROPERTIES TIMEOUT 30
       LABELS "module;runtime;fast")
 endif()
 
 if(ZCSR_RUNTIME_BUILD_PLAYER)
   add_subdirectory(player)
+  # Guard: the page container is a base runtime dependency and is always linked,
+  # even when the optional settings overlay is OFF. Fail configure if the link
+  # ever drops out (DEC-PAGE-CONTAINER-STAY-UIM).
+  # 中文：守卫：page container 是 runtime 基础依赖，可选 settings overlay OFF 时也始终链接；
+  # 链接一旦退出则配置期失败。
+  get_target_property(_zcsr_player_link_libs zcsr_player LINK_LIBRARIES)
+  if(NOT _zcsr_player_link_libs MATCHES "zcsr_ui_page_manager")
+    message(FATAL_ERROR
+      "zcsr_player must link the zcsr_ui_page_manager base runtime dependency")
+  endif()
 endif()

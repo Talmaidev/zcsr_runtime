@@ -19,13 +19,77 @@ extern "C" {
 #endif
 
 /* Optional settings/page-manager ownership:
- * zcsr_runtime_shell does not own page content. If
- * ZCSR_RUNTIME_WITH_SETTINGS_PAGE is enabled, the shell may link the UIM
- * page manager and expose a settings overlay; otherwise the shell has no
- * page-manager dependency and the SETTINGS entry is absent.
- * 中文对照：可选 settings/page-manager 所有权：zcsr_runtime_shell 不拥有 page 内容。启用
- * ZCSR_RUNTIME_WITH_SETTINGS_PAGE 时，shell 可链接 UIM page manager 并暴露 settings overlay；
- * 否则 shell 不依赖 page-manager，也没有 SETTINGS 入口。 */
+ * zcsr_runtime_shell does not own page content. The UIM page container
+ * (zcsr_ui_page_manager) is a base runtime dependency and is linked in every
+ * configuration; ZCSR_RUNTIME_WITH_SETTINGS_PAGE only assembles the optional
+ * settings overlay.
+ * 中文对照：可选 settings/page-manager 所有权：zcsr_runtime_shell 不拥有 page 内容。UIM page
+ * container（zcsr_ui_page_manager）是常开基础依赖，所有配置均链接；ZCSR_RUNTIME_WITH_SETTINGS_PAGE
+ * 只装配可选 settings overlay。 */
+
+/* Host-owned document-bound RuntimeSession registry.
+ *
+ * One RuntimeSession per bound document. The Host (player / editor Play host)
+ * opens a session when a document is opened and closes it when the document
+ * closes or the shell exits. The registry returns non-owning pointers; the
+ * caller must not destroy them directly, and a handle becomes invalid once the
+ * session is closed.
+ * 中文对照：Host 持有的文档绑定 RuntimeSession 注册表。每份绑定文档对应一个 RuntimeSession：
+ * 打开文档时由 Host 创建/复用，关闭文档或 shell 退出时关闭。注册表返回非拥有指针；调用方不得直接
+ * 销毁，session 关闭后 handle 即失效。 */
+struct UIM_RuntimeSession;
+struct UIM_ComponentManager;
+
+/* Open (or reuse) the session bound to `document_id`. An existing session for
+ * the same id is returned unchanged; no second session is created. `manager`
+ * is borrowed (not destroyed by the session); NULL lets the session create its
+ * own manager. `page_hooks` is an optional `const uim_PageContainerHooks*`
+ * (opaque here) bound to the real Host page-container instance; NULL leaves
+ * the session without external page instances. Returns NULL on empty/unknown
+ * argument or allocation failure.
+ * 中文：打开（或复用）绑定到 `document_id` 的 session；同 id 已存在时原样返回，不创建第二份。
+ * `manager` 为借用，session 不销毁它；传 NULL 则 session 自建 manager。`page_hooks` 为可选
+ * `const uim_PageContainerHooks*`（此处不透明），绑定到 Host 真实页面容器实例；NULL 表示不接
+ * 外部页面实例。空参数或分配失败返回 NULL。 */
+struct UIM_RuntimeSession *zcsr_runtime_shell_session_open(const char *document_id,
+                                                           struct UIM_ComponentManager *manager,
+                                                           uint64_t initial_layout_revision,
+                                                           const void *page_hooks);
+
+/* Non-owning lookup by document id; NULL when unknown or argument is NULL/empty.
+ * 中文：按 document_id 非拥有查找；未知或参数为 NULL/空串时返回 NULL。 */
+struct UIM_RuntimeSession *zcsr_runtime_shell_session_get(const char *document_id);
+
+/* Shut down the session bound to `document_id` and remove it from the active
+ * registry. The shut-down session object is retained in a retired set until
+ * shutdown_all, so a reopened session cannot recycle its pointer-derived id.
+ * Returns true when a session was found and closed, false when unknown or
+ * argument is NULL/empty.
+ * 中文：关闭绑定到 `document_id` 的 session 并移出活动注册表。已关闭对象暂存退役集，直到
+ * shutdown_all，避免重开复用其指针派生的 id。找到并关闭返回 true；未知或参数为 NULL/空串返回 false。 */
+bool zcsr_runtime_shell_session_close(const char *document_id);
+
+/* Close every registered session. Idempotent: a second call does nothing.
+ * Called by the shell teardown after module shutdown callbacks, before the
+ * renderer/window are destroyed.
+ * 中文：关闭全部已注册 session。幂等：再次调用不做任何事。shell 退出时在模块关闭回调之后、
+ * 渲染器/窗口销毁之前调用。 */
+void zcsr_runtime_shell_shutdown_all_sessions(void);
+
+/* Broadcast a window-focus-lost event to every registered session: each active
+ * gesture preview is dropped and input ownership is restored (DEC-INPUT-
+ * ARBITRATION). 中文：向全部已注册 session 广播窗口失焦事件：丢弃活跃手势预览并恢复输入归属。 */
+void zcsr_runtime_shell_session_notify_focus_lost(void);
+
+/* Broadcast a pointer-capture-lost event to every registered session.
+ * 中文：向全部已注册 session 广播指针捕获丢失事件。 */
+void zcsr_runtime_shell_session_notify_pointer_capture_lost(void);
+
+/* Real host-window DPI scale (physical pixels per logical unit, 96 DPI = 1.0).
+ * Modules supply it to every UIPageView on creation and each frame; there is no
+ * hard-coded 1.0 in the runtime. 中文：主机窗口真实 DPI 比例（96 DPI = 1.0）。模块在创建视图时
+ * 与每帧把它供给各 UIPageView；runtime 内不硬编码 1.0。 */
+float zcsr_runtime_shell_dpi_scale(void);
 
 /* One pluggable test module = one big button on the home screen.
  * All callbacks may be NULL except frame. r is the shared renderer; cw/ch are
@@ -119,15 +183,31 @@ bool zcsr_runtime_shell_key_down(zcsr_keycode key);
 bool zcsr_runtime_shell_inject_key(zcsr_keycode key, zcsr_key_action action);
 
 #if defined(ZCSR_RUNTIME_WITH_SETTINGS_PAGE)
-/* Read-only test hooks for the settings overlay. They expose no second UIM
- * state; they read the shell-owned settings instance built for the overlay.
- * 中文：设置 overlay 的只读测试钩子；不暴露第二份 UIM 状态，只读取 shell 拥有、为 overlay
- * 构建的设置实例。 */
-bool zcsr_runtime_shell_test_settings_open(void);
-int  zcsr_runtime_shell_test_settings_tab(void);
-int  zcsr_runtime_shell_test_settings_last_key(void);
-int  zcsr_runtime_shell_test_settings_video_value(int index);
-void zcsr_runtime_shell_test_settings_set_video_value(int index, int value);
+/* Read-only test hooks for the v2 document-driven settings overlay. They
+ * expose no second UIM state; they read the shell-owned settings page and the
+ * host-owned business baseline written back through the on_apply callback.
+ * 中文：v2 文档驱动设置 overlay 的只读测试钩子；不暴露第二份 UIM 状态，只读取 shell 拥有的
+ * 设置页与经 on_apply 回调写回的宿主业务基线。 */
+bool   zcsr_runtime_shell_test_settings_open(void);
+int    zcsr_runtime_shell_test_settings_tab(void);
+bool   zcsr_runtime_shell_test_settings_dirty(void);
+double zcsr_runtime_shell_test_settings_dpi_multiplier(void);
+double zcsr_runtime_shell_test_settings_master_gain(void);
+int    zcsr_runtime_shell_test_settings_apply_count(void);
+int    zcsr_runtime_shell_test_settings_output_device_count(void);
+int    zcsr_runtime_shell_test_settings_output_device_index(void);
+bool   zcsr_runtime_shell_test_settings_output_device_endpoint(int idx, char *out, size_t cap);
+/* Test seam: populate the enumerated endpoint list (clamped to the host cap) and
+ * push the names into the v2 dropdown; `count` may be up to SHELL_OUTDEV_MAX.
+ * 中文：测试接缝：填充枚举端点列表（钳到宿主上限）并把名称写入 v2 下拉。 */
+void   zcsr_runtime_shell_test_settings_output_device_inject(const char *const *ids,
+                                                             const char *const *names, int count);
+/* Result code of the last set_dropdown_options push (uim_OK == 0). 中文：最近一次下拉写入结果码。 */
+int    zcsr_runtime_shell_test_settings_output_device_option_rc(void);
+/* Drive the v2 Apply stage through the shell-owned page (test seam); the real
+ * on_apply dispatch to engine APIs runs exactly as on a button activation.
+ * 中文：经 shell 拥有的 v2 页驱动 Apply 阶段（测试接缝）；与按钮激活一样走真实 on_apply 分派。 */
+void   zcsr_runtime_shell_test_settings_apply(void);
 #endif
 
 /* Modules consume this frame's wheel delta; it is cleared after being read, so one tick settles it once. 中文：模块消费本帧滚轮增量；读取后清零，保证一个 tick 只结算一次。 */

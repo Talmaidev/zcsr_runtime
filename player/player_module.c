@@ -1,10 +1,14 @@
-﻿#include "uim_project.h"
+#include "uim_project.h"
 #include "uim_component_registry.h"
+#include "uim_runtime_session.h"
+#include "uim_layout_document.h"
 #include "uim_page_render.h"
 #include "uim_component_runtime.h"
 #include "uim_page_view.h"
-#include "uim_zcsr_runtime_bridge.h"
+#include "uim_input_scale.h"
+#include "zcsr_ui_page_manager/page_manager.h"
 #include "zcsr_runtime_shell.h"
+#include "player_reload.h"
 
 #include "zcsr/clock.h"
 
@@ -170,8 +174,9 @@ static bool player_tab_click(const UIM_ComponentManager *manager, uim_PageId *pa
     return false;
 }
 
-static bool player_node_click(UIM_ComponentManager *manager, uim_PageId *page,
-                              uim_NodeId *root, uim_PageId current_page, uim_NodeId current_root,
+static bool player_node_click(UIM_RuntimeSession *session, UIM_ComponentManager *manager,
+                              uim_PageId *page, uim_NodeId *root,
+                              uim_PageId current_page, uim_NodeId current_root,
                               float mx, float my, int win_w, int win_h) {
     size_t count = 0u;
     size_t i;
@@ -186,56 +191,9 @@ static bool player_node_click(UIM_ComponentManager *manager, uim_PageId *page,
     player_layout(manager, current_page, current_root, win_w, win_h, &scale, &offset_x,
                   &offset_y, NULL, NULL);
     player_world_pos(manager, current_root, &origin_x, &origin_y);
-    /* 3D billboards live in page/world space, not local child space. Check them
-     * first with the shared bridge projector; 2D keeps its manual world walk.
-     * 中文：3D billboard 位于 page/world space，不是 local child space；先用共享 bridge projector
-     * 检查，2D 仍走手动 world walk。 */
-    {
-        float page_x = (mx - offset_x) / (scale > 0.0f ? scale : 1.0f) + origin_x;
-        float page_y = (my - offset_y) / (scale > 0.0f ? scale : 1.0f) + origin_y;
-        uim_NodeId hit_3d = uim_NODE_INVALID;
-        int32_t hit_z = 0;
-        size_t n;
-        for (n = 0; n < count; ++n) {
-            uim_NodeInfo info;
-            uim_Rect projected;
-            if (uim_page_get_node_at(manager, current_page, n, &info) != uim_OK) continue;
-            if (info.space != uim_SPACE_3D || !info.visible || !info.enabled) continue;
-            if (!uim_zcsr_runtime_bridge_project_node_rect(manager, &info, &projected))
-                continue;
-            if (page_x < projected.x || page_y < projected.y ||
-                page_x > projected.x + projected.width ||
-                page_y > projected.y + projected.height) continue;
-            if (hit_3d == uim_NODE_INVALID || info.z_order > hit_z ||
-                (info.z_order == hit_z && info.id > hit_3d)) {
-                hit_3d = info.id;
-                hit_z = info.z_order;
-            }
-        }
-        if (hit_3d != uim_NODE_INVALID) {
-            uim_NodeInfo hit_info;
-            (void)uim_runtime_fire_click(manager, current_page, hit_3d);
-            if (uim_node_get(manager, hit_3d, &hit_info) == uim_OK &&
-                hit_info.action_id > 0u) {
-                size_t page_count = 0u;
-                if (uim_page_count(manager, &page_count) == uim_OK &&
-                    (size_t)hit_info.action_id <= page_count) {
-                    uim_PageId next = uim_PAGE_INVALID;
-                    uim_NodeId next_root;
-                    if (uim_page_get_at(manager, (size_t)hit_info.action_id - 1u,
-                                        &next) == uim_OK) {
-                        next_root = player_page_root(manager, next);
-                        if (next_root != uim_NODE_INVALID) {
-                            *page = next;
-                            *root = next_root;
-                            return true;
-                        }
-                    }
-                }
-            }
-            return true;
-        }
-    }
+    /* Hit testing follows the 2D world walk only; 3D billboard projection moved
+     * out of the retired UIM runtime bridge. 中文：命中只走 2D world walk；3D billboard 投影已随
+     * 退役的 UIM runtime bridge 移除。 */
     nodes = (PlayerNode *)malloc(count * sizeof(*nodes));
     if (!nodes) return false;
     for (i = 0; i < count; ++i) {
@@ -266,7 +224,7 @@ static bool player_node_click(UIM_ComponentManager *manager, uim_PageId *page,
         sh = info.local_rect.height * scale;
         if (mx < sx || my < sy || mx > sx + sw || my > sy + sh) continue;
         /* Rule: a node hit with a click trigger settles in place (damage/move/destroy/page-change request). 中文：点中带 click 触发器的节点就地结算（伤害/移动/销毁/切页请求）。 */
-        (void)uim_runtime_fire_click(manager, current_page, info.id);
+        (void)uim_runtime_fire_click(session, current_page, info.id);
         if (info.action_id > 0u) {
             size_t page_count = 0u;
             if (uim_page_count(manager, &page_count) == uim_OK &&
@@ -290,18 +248,44 @@ static bool player_node_click(UIM_ComponentManager *manager, uim_PageId *page,
     return false;
 }
 
+/* Page-container adapter: the session binds these hooks to the player-owned real
+ * zcsr_ui_page_manager instance. Page instances are created/found through the
+ * container and destroyed when the session shuts down (DEC-PAGE-CONTAINER-STAY-UIM).
+ * 中文：页面容器适配器：session 把这些钩子绑到 player 持有的真实 page manager 实例。页面实例
+ * 经容器创建/查找，session 关闭时销毁。 */
+static uint64_t player_pm_create(void *user, const char *page_key) {
+    zcsr_ui_page_manager *pm = (zcsr_ui_page_manager *)user;
+    return (uint64_t)zcsr_ui_page_manager_create(pm, page_key);
+}
+static bool player_pm_destroy(void *user, uint64_t container_page_id) {
+    zcsr_ui_page_manager *pm = (zcsr_ui_page_manager *)user;
+    return zcsr_ui_page_manager_destroy(pm, (zcsr_setting_page_id)container_page_id);
+}
+static bool player_pm_find(void *user, const char *page_key, uint64_t *out_id) {
+    zcsr_ui_page_manager *pm = (zcsr_ui_page_manager *)user;
+    zcsr_setting_page_id id;
+    if (!zcsr_ui_page_manager_find(pm, page_key, &id)) return false;
+    *out_id = (uint64_t)id;
+    return true;
+}
+static bool player_pm_set_visible(void *user, uint64_t container_page_id, bool visible) {
+    zcsr_ui_page_manager *pm = (zcsr_ui_page_manager *)user;
+    return zcsr_ui_page_manager_set_visible(pm, (zcsr_setting_page_id)container_page_id, visible);
+}
+
 typedef struct PlayerModule {
-    UIM_ComponentManager *manager;
-    uim_PageId page;
-    uim_NodeId root;
+    PlayerReloadCtx reload;           /* watcher state + staged parse + transaction counters. */
+    UIPageView *view;                 /* per-owner preview view; destroyed before session close. 中文：归属本 player 的预览视图，session 关闭前销毁。 */
+    zcsr_ui_page_manager pm;           /* page container instance bound to the session hooks. 中文：绑到 session 钩子的页面容器实例。 */
+    bool pm_inited;
     zcsr_scene *scene;
     zcsr_scene_quad_instance *scene_scratch;
     size_t scene_scratch_capacity;
-    char project_path[UIR_PROJECT_PATH_CAP];
-    char project_root[UIR_PROJECT_PATH_CAP];
-    char project_name[UIR_PROJECT_NAME_CAP];
+    char document_id[UIR_PROJECT_NAME_CAP];
+    uim_InputScale input_scale;
     bool prev_down;
     uint64_t last_ns;
+    uint64_t frame_counter;            /* monotonic host fence for the current frame. 中文：当前帧单调递增 fence。 */
     int cw;
     int ch;
 } PlayerModule;
@@ -312,8 +296,8 @@ static bool player_load_scene(PlayerModule *m) {
     zcsr_scene_io_result rc;
     uim_Result urc;
 
-    if (!m || !m->project_path[0]) return true;
-    urc = uir_project_read_scene_bytes(m->project_path, &scene_bytes, &scene_size);
+    if (!m || m->reload.project_path == NULL || m->reload.project_path[0] == '\0') return true;
+    urc = uir_project_read_scene_bytes(m->reload.project_path, &scene_bytes, &scene_size);
     if (urc == uim_ERR_NOT_FOUND) return true; /* legacy project: no scene slot */
     if (urc != uim_OK || scene_size == 0u) {
         free(scene_bytes);
@@ -346,23 +330,89 @@ static bool player_load_scene(PlayerModule *m) {
     return true;
 }
 
+static void player_module_release(PlayerModule *m) {
+    if (!m) return;
+    /* DEC-SHUTDOWN-ORDER: the per-owner view goes first, draining its retired
+     * textures / GPU fence while the renderer is still alive. Then the Host
+     * registry-owned session shuts down (cancel gestures, resolve pending
+     * patches, release lock, stop tick, destroy page instances). The borrowed
+     * manager and layout document are released only after the session is gone.
+     * 中文：按 DEC-SHUTDOWN-ORDER：先销毁视图（渲染器存活期内排空退役纹理/GPU fence）；再由
+     * Host 注册表关闭 session（取消手势、结清 pending patch、释放锁、停 tick、销毁页面实例）；
+     * 借用的 manager 与布局文档在 session 消失后才释放。 */
+    if (m->view != NULL) {
+        uipage_view_destroy(m->view);
+        m->view = NULL;
+    }
+    if (m->document_id[0] != '\0') {
+        (void)zcsr_runtime_shell_session_close(m->document_id);
+    }
+    m->reload.session = NULL;
+    player_reload_release_staged(&m->reload);
+    if (m->reload.manager != NULL) {
+        uim_component_manager_destroy(m->reload.manager);
+        m->reload.manager = NULL;
+    }
+    if (m->reload.layout_doc != NULL) {
+        uim_layout_document_destroy(m->reload.layout_doc);
+        m->reload.layout_doc = NULL;
+    }
+    m->pm_inited = false;
+    free(m->scene);
+    m->scene = NULL;
+    free(m->scene_scratch);
+    m->scene_scratch = NULL;
+}
+
 static bool player_module_init(zcsr_gl_renderer *r, int cw, int ch, void *user) {
     PlayerModule *m = (PlayerModule *)user;
+    uim_PageContainerHooks hooks;
+    uim_LayoutDiag diags[16];
+    size_t diag_count = 0u;
+    uim_LayoutReport report;
+    uint64_t layout_revision = 0u;
     uim_Result rc;
-    if (!m || !m->project_path[0]) return false;
-    rc = uir_project_load(m->project_path, &m->manager, &m->page, &m->root,
-                          m->project_root, sizeof(m->project_root),
-                          m->project_name, sizeof(m->project_name));
-    if (rc != uim_OK || !m->manager) {
+
+    if (!m || !m->reload.project_path[0]) return false;
+
+    {
+        const char *bound_path = m->reload.project_path;
+        player_reload_init(&m->reload);
+        m->reload.project_path = bound_path;
+    }
+
+    /* Unified load: body + layout section in one pass. A FAILED status rejects
+     * the document with structured diagnostics; DEGRADED continues on the
+     * fallback path. The persisted layout revision becomes the session's
+     * initial revision (never hard-coded 0).
+     * 中文：统一加载：主体 + 布局节一次完成。FAILED 拒绝文档并给出结构化诊断；DEGRADED 走兜底
+     * 继续。持久化布局修订值作为 session 初始修订值，绝不硬编码 0。 */
+    memset(&report, 0, sizeof(report));
+    rc = uir_project_load_ex(m->reload.project_path, &m->reload.manager, &m->reload.page, &m->reload.root,
+                             m->reload.project_root, sizeof(m->reload.project_root),
+                             m->reload.project_name, sizeof(m->reload.project_name),
+                             &m->reload.layout_doc, NULL, diags, 16u, &diag_count, &report);
+    if (rc != uim_OK || m->reload.manager == NULL) {
         fprintf(stderr, "player: project load failed rc=%d path=%s\n",
-                (int)rc, m->project_path);
-        return false;
+                (int)rc, m->reload.project_path);
+        goto fail;
     }
-    if (!player_load_scene(m)) {
-        uim_component_manager_destroy(m->manager);
-        m->manager = NULL;
-        return false;
+    if (report.status == UIM_LAYOUT_FAILED) {
+        fprintf(stderr, "player: layout FAILED errors=%zu warnings=%zu path=%s\n",
+                report.error_count, report.warning_count, m->reload.project_path);
+        for (size_t k = 0u; k < diag_count; ++k)
+            fprintf(stderr, "  diag: %s\n", diags[k].message);
+        goto fail;
     }
+    if (report.status == UIM_LAYOUT_DEGRADED) {
+        fprintf(stderr, "player: layout DEGRADED, using fallback\n");
+    }
+
+    if (m->reload.layout_doc != NULL)
+        layout_revision = uim_layout_document_layout_revision(m->reload.layout_doc);
+
+    if (!player_load_scene(m)) goto fail;
+
     /* Product layout pass: resolve authored anchors against the root viewport
      * before play snapshot. This mutates only the in-memory project copy; the
      * player never saves it. Editor preview stays authoring-space.
@@ -370,34 +420,98 @@ static bool player_module_init(zcsr_gl_renderer *r, int cw, int ch, void *user) 
      * 内存中的 project 副本；player 永不保存它。Editor preview 保持 authoring-space。 */
     {
         uim_NodeInfo root_info;
-        if (uim_node_get(m->manager, m->root, &root_info) == uim_OK &&
+        if (uim_node_get(m->reload.manager, m->reload.root, &root_info) == uim_OK &&
             root_info.local_rect.width > 0.0f && root_info.local_rect.height > 0.0f) {
-            (void)uim_page_resolve_layout(m->manager, m->page,
+            (void)uim_page_resolve_layout(m->reload.manager, m->reload.page,
                                           root_info.local_rect.width,
                                           root_info.local_rect.height);
         }
     }
+
+    snprintf(m->document_id, sizeof(m->document_id), "%s",
+             m->reload.project_name[0] != '\0' ? m->reload.project_name : m->reload.project_path);
+
+    /* Bind the real page-container instance to the session through the adapter
+     * hooks; the Host registry opens/reuses one session for this document.
+     * 中文：经适配器钩子把真实页面容器实例绑到 session；Host 注册表为该文档打开/复用一个 session。 */
+    zcsr_ui_page_manager_init(&m->pm);
+    m->pm_inited = true;
+    hooks.user = &m->pm;
+    hooks.create_page = player_pm_create;
+    hooks.destroy_page = player_pm_destroy;
+    hooks.find_page = player_pm_find;
+    hooks.set_page_visible = player_pm_set_visible;
+
+    m->reload.session = (UIM_RuntimeSession *)zcsr_runtime_shell_session_open(
+        m->document_id, m->reload.manager, layout_revision, &hooks);
+    if (m->reload.session == NULL) {
+        fprintf(stderr, "player: Host registry session open failed\n");
+        goto fail;
+    }
+    /* Wire the retire-release callback so drain_fence frees the previous manager
+     * after the fence drains. 中文：接入退役释放回调，drain_fence 排空后释放旧 manager。 */
+    player_reload_bind_session(&m->reload);
+
+    m->view = uipage_view_create();
+    if (m->view == NULL) {
+        fprintf(stderr, "player: page view create failed\n");
+        goto fail;
+    }
+    {
+        float dpi = zcsr_runtime_shell_dpi_scale();
+        (void)uipage_view_set_dpi_scale(m->view, dpi);
+        (void)uim_input_scale_init(&m->input_scale, dpi, 1.0f);
+    }
+
     if (!zcsr_gl_font_default(r, 16, player_font_buf, sizeof(player_font_buf))) {
         /* Keep built-in bitmap font. 中文：保留内置 bitmap font。 */
     }
-    (void)uim_runtime_begin(m->manager, m->page);
+    (void)uim_runtime_begin(m->reload.session, m->reload.page);
     m->last_ns = zcsr_clock_now_ns();
     m->cw = cw;
     m->ch = ch;
     return true;
+
+fail:
+    player_module_release(m);
+    return false;
 }
 
 static void player_module_frame(zcsr_gl_renderer *r, int cw, int ch, void *user) {
     PlayerModule *m = (PlayerModule *)user;
     uint64_t now;
     double dt;
-    if (!m || !m->manager || m->page == uim_PAGE_INVALID) return;
+    if (!m || !m->reload.session || !m->view || !m->reload.manager || m->reload.page == uim_PAGE_INVALID) return;
     m->cw = cw;
     m->ch = ch;
+    /* Re-supply the real host DPI every frame: a DPI change invalidates the
+     * view layout/render cache on the next render; the only logical->physical
+     * conversion still happens once on the renderer side.
+     * 中文：每帧重新供给真实主机 DPI；DPI 变化在下一帧作废视图布局/绘制缓存；逻辑→物理仍只在
+     * 渲染器侧转换一次。 */
+    {
+        float dpi = zcsr_runtime_shell_dpi_scale();
+        (void)uipage_view_set_dpi_scale(m->view, dpi);
+        (void)uim_input_scale_set_dpi_scale(&m->input_scale, dpi);
+    }
     now = zcsr_clock_now_ns();
     dt = (double)(now - m->last_ns) / 1000000000.0;
     m->last_ns = now;
-    uim_runtime_tick(m->manager, m->page, dt);
+    /* Poll the project file; a debounced change parses a staged document, then the
+     * staged result commits at this frame boundary. 中文：轮询工程文件；防抖后解析暂存文档，
+     * 暂存结果在本帧边界提交。 */
+    {
+        ReloadFileSig sig;
+        bool exists = player_reload_file_signature(m->reload.project_path, &sig);
+        /* Monotonic host fence for this frame: retired resources are kept until the
+         * drain sees a fence >= this value. 中文：本帧单调 fence；退役资源保持到 drain 见到不小于本值。 */
+        m->reload.current_fence = ++m->frame_counter;
+        /* Unconditional per-frame fence drain, independent of any staged reload. */
+        player_reload_drain(&m->reload, m->view);
+        (void)player_reload_watcher_poll(&m->reload, now, exists, exists ? &sig : NULL);
+        player_reload_commit(&m->reload, m->view);
+    }
+    uim_runtime_tick(m->reload.session, m->reload.page, dt);
     if (m->scene && m->scene->count > 0u && m->scene_scratch) {
         m->scene->camera.view_w = cw;
         m->scene->camera.view_h = ch;
@@ -405,12 +519,14 @@ static void player_module_frame(zcsr_gl_renderer *r, int cw, int ch, void *user)
                                 m->scene_scratch, m->scene_scratch_capacity,
                                 NULL);
     }
-    (void)zcsr_page_render(r, m->manager, m->page, 0, 0, cw, ch, m->project_root);
-    player_draw_tabs(r, m->manager, m->page, cw);
+    (void)zcsr_page_render(m->view, r, m->reload.manager, m->reload.page, 0, 0, cw, ch,
+                            m->reload.project_root);
+    player_draw_tabs(r, m->reload.manager, m->reload.page, cw);
     {
         char title[256];
         snprintf(title, sizeof(title), "%s  |  %s  |  close window to exit",
-                 m->project_name[0] ? m->project_name : "project", m->project_path);
+                 m->reload.project_name[0] ? m->reload.project_name : "project",
+                 m->reload.project_path);
         zcsr_gl_draw_text(r, title, 12.0f, 10.0f, 0.8f, 0.85f, 0.9f, 0.95f, 1.0f);
     }
 }
@@ -420,42 +536,47 @@ static void player_module_pointer(int x, int y, uint32_t buttons, uint32_t press
     PlayerModule *m = (PlayerModule *)user;
     bool down = (buttons & ZCSR_MOUSE_LEFT) != 0u;
     (void)pressed;
-    if (!m || !m->manager) return;
+    if (!m || !m->reload.session || !m->reload.manager) return;
+    /* Input arbitration: an editor-owned or authoring-locked page receives no
+     * pointer input; the game loop and rendering continue regardless.
+     * 中文：输入仲裁：Editor 持有或被 authoring-lock 的页面不接收指针输入；游戏循环与渲染照常。 */
+    if (!uim_runtime_session_input_allowed(m->reload.session, m->reload.page)) return;
     if ((m->prev_down && !down) || released) {
-        uim_PageId page_before = m->page;
-        if (!player_tab_click(m->manager, &m->page, &m->root, (float)x, (float)y, m->cw))
-            (void)player_node_click(m->manager, &m->page, &m->root, m->page, m->root,
-                                    (float)x, (float)y, m->cw, m->ch);
+        /* Absolute pointer point: convert physical client pixels to logical
+         * units once (only one dpi division; sensitivity applies to deltas).
+         * 中文：绝对点位：物理客户端像素只除一次 dpi 换算为逻辑单位；sensitivity 只作用于位移。 */
+        float lx = (float)x;
+        float ly = (float)y;
+        (void)uim_input_scale_point(&m->input_scale, (float)x, (float)y, &lx, &ly);
+        uim_PageId page_before = m->reload.page;
+        if (!player_tab_click(m->reload.manager, &m->reload.page, &m->reload.root, lx, ly, m->cw))
+            (void)player_node_click(m->reload.session, m->reload.manager, &m->reload.page, &m->reload.root,
+                                    m->reload.page, m->reload.root, lx, ly, m->cw, m->ch);
         {
-            int goto_page = uim_runtime_take_goto_request();
+            int goto_page = uim_runtime_take_goto_request(m->reload.session);
             if (goto_page > 0) {
                 size_t page_count = 0u;
-                if (uim_page_count(m->manager, &page_count) == uim_OK &&
+                if (uim_page_count(m->reload.manager, &page_count) == uim_OK &&
                     (size_t)goto_page <= page_count) {
                     uim_PageId next = uim_PAGE_INVALID;
-                    if (uim_page_get_at(m->manager, (size_t)goto_page - 1u, &next) == uim_OK) {
-                        m->page = next;
-                        m->root = player_page_root(m->manager, next);
+                    if (uim_page_get_at(m->reload.manager, (size_t)goto_page - 1u, &next) == uim_OK) {
+                        m->reload.page = next;
+                        m->reload.root = player_page_root(m->reload.manager, next);
                     }
                 }
             }
         }
-        if (m->page != page_before) (void)uim_runtime_begin(m->manager, m->page);
+        if (m->reload.page != page_before) (void)uim_runtime_begin(m->reload.session, m->reload.page);
     }
     m->prev_down = down;
 }
+
 
 static void player_module_shutdown(zcsr_gl_renderer *r, void *user) {
     PlayerModule *m = (PlayerModule *)user;
     (void)r;
     if (!m) return;
-    uim_runtime_end();
-    if (m->manager) uim_component_manager_destroy(m->manager);
-    m->manager = NULL;
-    free(m->scene);
-    m->scene = NULL;
-    free(m->scene_scratch);
-    m->scene_scratch = NULL;
+    player_module_release(m);
 }
 
 int zcsr_player_main(int argc, char **argv) {
@@ -466,7 +587,7 @@ int zcsr_player_main(int argc, char **argv) {
         return 1;
     }
     memset(&module, 0, sizeof(module));
-    snprintf(module.project_path, sizeof(module.project_path), "%s", argv[2]);
+    module.reload.project_path = argv[2];
     memset(&mod, 0, sizeof(mod));
     mod.title = "ZCSR Player";
     mod.user = &module;

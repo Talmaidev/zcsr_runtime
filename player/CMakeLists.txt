@@ -9,25 +9,32 @@ include(GNUInstallDirs)
 # chrome、ImGui 或 EditorKernel。
 add_executable(zcsr_player
     player_main.c
-    player_module.c)
+    player_module.c
+    player_reload.c)
 
 target_include_directories(zcsr_player PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}
     ${ZCSR_ENGINE_DIR}/include
     ${ZCSR_UIM_DIR}/include
     ${ZCSR_UIM_DIR}/integrations/zcsr
+    ${ZCSR_UIM_DIR}/zcsr_ui_page_manager/include
     ${CMAKE_CURRENT_SOURCE_DIR}/../zcsr_runtime_shell/include)
 
 if(MSVC)
   target_compile_options(zcsr_player PRIVATE /experimental:c11atomics)
 endif()
 
+# The page container is a base runtime dependency: the player links it whether
+# or not the optional settings overlay is enabled. The player still compiles no
+# ImGui/editor source and links no editor target.
+# 中文：page container 是常开基础依赖：无论可选 settings overlay 是否启用，player 都链接它。
+# player 仍不编译 ImGui/editor 源码，也不链接任何 editor 目标。
 target_link_libraries(zcsr_player PRIVATE
     zcsr_runtime_shell
     zcsr_uim_project
     zcsr_uim_page_view
     zcsr_uim
-    zcsr_uim_zcsr_bridge
+    zcsr_ui_page_manager
     zcsr_ui
     zcsr_glrender
     zcsr_platform

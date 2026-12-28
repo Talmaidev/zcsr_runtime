@@ -137,7 +137,6 @@ variables are provided by the engine but affect the shell and player directly.
 | --- | --- | --- |
 | `ZCSR_SHELL_W`, `ZCSR_SHELL_H` | `1280` × `720` | Startup window client size in pixels. Both must be set and parse as decimal integers; accepted range is width 320–3840 and height 240–2160. An unset or invalid value keeps the default. |
 | `ZCSR_FONT_PX` | `16` × DPI scale, clamped to at least `8` | UI font pixel size; decimal integer in `1`–`512`. |
-| `ZCSR_LAYOUT_PATH` | `settings_layout.txt` (relative to the working directory) | Settings layout override file. Honored only by the settings-page build (`ZCSR_RUNTIME_WITH_SETTINGS_PAGE=ON`); a missing file keeps the formula layout. |
 | `ZCSR_FONT_TTF` | system font probe, then the built-in 8×8 font | Engine-provided path to a TTF loaded in place of the system font candidates. |
 | `ZCSR_ASSET_DIR` | process working directory | Engine-provided base directory used to resolve relative asset paths. |
 
