@@ -19,6 +19,7 @@
 #include "uim_input_scale.h"
 
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #define CHECK(cond, msg)                                                     \

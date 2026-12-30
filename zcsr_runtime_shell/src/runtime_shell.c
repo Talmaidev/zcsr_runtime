@@ -91,7 +91,7 @@ static zcsr_gl_renderer* w_renderer;
  * through the on_apply callback. 中文：宿主业务基线；当前生效值存此，不进布局文档。
  * 初始化时灌入 v2 页，Apply 经 on_apply 回调写回。 */
 typedef struct ShellBizSettings {
-    double dpi_multiplier;  /* multiplies the host surface DPI, applies next frame */
+    double dpi_multiplier;  /* game relative-input gain (settings row); never scales UI DPI */
     double master;          /* 0..100 */
     double music, sfx, voice;
     bool vsync;
@@ -296,7 +296,7 @@ static void host_on_apply(void *user, const char *action, double value,
  * g_biz；该路径同样承接后续恢复/持久化基线。 */
 static void seed_settings_page(void) {
     static const struct { const char *id; int kind; double value; } seeds[] = {
-        { "video.dpi_multiplier", 0, 1.0 },
+        { "video.dpi_multiplier", 0, 1.0 }, /* UI id retained; rendered as mouse sensitivity */
         { "audio.master", 0, 80.0 },
         { "audio.music", 0, 60.0 },
         { "audio.sfx", 0, 90.0 },
@@ -369,24 +369,21 @@ zcsr_surface* zcsr_runtime_shell_surface(void) {
 /* The one DPI source for the shell: the native window surface (WM_DPICHANGED on
  * Win32, output scale on Wayland, density on Android), 1.0 at 96 DPI.
  * Layout (settings page), font pixel height and therefore hit-testing all
- * derive from this value; there is no hard-coded multiplier any more.
+ * derive from this value. The settings-page dpi_multiplier is deliberately NOT
+ * multiplied in here: it is a game relative-input gain only and must never
+ * scale UI, fonts or absolute pointer positions (Editor and player views keep
+ * using the real host DPI; game relative mouse is multiplied at the runtime /
+ * player main loop once a relative-motion path exists).
  * 中文：shell 唯一 DPI 来源：native window surface（Win32 WM_DPICHANGED、Wayland output scale、
  * Android density），96 DPI 时为 1.0。layout（settings page）、字体像素高度以及命中测试都由该值
- * 派生；不再有硬编码倍率。 */
+ * 派生。设置页 dpi_multiplier 有意不再乘进这里：它只是游戏相对输入的灵敏度倍率，不缩放 UI、
+ * 字体或绝对指针位置（Editor 与 player 视图继续使用真实宿主 DPI；游戏相对鼠标在 runtime /
+ * player 主循环乘倍率）。 */
 static float runtime_dpi_scale(void) {
     float dpi = w_surface ? zcsr_surface_get_dpi_scale(w_surface) : 0.0f;
     if (!(dpi > 0.0f)) dpi = 1.0f;
     if (dpi < 0.5f) dpi = 0.5f;
     if (dpi > 4.0f) dpi = 4.0f;
-#if defined(ZCSR_RUNTIME_WITH_SETTINGS_PAGE)
-    /* The settings-page DPI multiplier applies on top of the host surface DPI;
-     * module views and the overlay view both read this single source next frame.
-     * 中文：设置页 DPI 倍率叠乘在主机表面 DPI 之上；下一帧 module 视图与 overlay 视图都读取
-     * 这一单一来源。 */
-    dpi *= (float)g_biz.dpi_multiplier;
-    if (dpi < 0.25f) dpi = 0.25f;
-    if (dpi > 6.0f) dpi = 6.0f;
-#endif
     return dpi;
 }
 
@@ -447,6 +444,47 @@ typedef struct ShellFrameHost {
 static ShellFrameHost w_frame_host;
 static zcsr_frame_loop* w_frame_loop = NULL;
 static zcsr_task_scheduler* w_tasks = NULL;
+static int w_min_logical_w = 0, w_min_logical_h = 0;
+static int w_min_applied_w = 0, w_min_applied_h = 0;
+
+/* Apply the requested logical client minimum in physical pixels using the real
+ * host DPI. Called before renderer creation and every frame after event pump so
+ * DPI changes between monitors re-apply the limit without restarting.
+ * 中文：按真实宿主 DPI 把逻辑最小客户区换算成物理像素并应用；在 renderer 创建前以及每帧
+ * 事件泵之后调用，跨显示器 DPI 变化时无需重启即可重新应用。 */
+static void shell_apply_min_client_size(void) {
+    float dpi;
+    int mw, mh, cw = 0, ch = 0;
+    if (!w_surface || w_min_logical_w <= 0 || w_min_logical_h <= 0) return;
+    dpi = runtime_dpi_scale();
+    mw = (int)((float)w_min_logical_w * dpi + 0.5f);
+    mh = (int)((float)w_min_logical_h * dpi + 0.5f);
+    if (mw < 1) mw = 1;
+    if (mh < 1) mh = 1;
+    if (mw != w_min_applied_w || mh != w_min_applied_h) {
+        zcsr_surface_set_size_limits(w_surface, mw, mh, 0, 0);
+        w_min_applied_w = mw;
+        w_min_applied_h = mh;
+    }
+    zcsr_surface_get_client_size(w_surface, &cw, &ch);
+    if (cw > 0 && ch > 0 && (cw < mw || ch < mh)) {
+        zcsr_surface_set_client_size(w_surface, cw < mw ? mw : cw, ch < mh ? mh : ch);
+    }
+}
+
+void zcsr_runtime_shell_set_min_client_logical_size(int w, int h) {
+    if (w < 0 || h < 0) return;
+    w_min_logical_w = w;
+    w_min_logical_h = h;
+    w_min_applied_w = 0;
+    w_min_applied_h = 0;
+    if (!w_surface) return;
+    if (w <= 0 || h <= 0) {
+        zcsr_surface_set_size_limits(w_surface, 0, 0, 0, 0);
+        return;
+    }
+    shell_apply_min_client_size();
+}
 
 /* ================================================================== */
 /*  Host-owned document-bound RuntimeSession registry                 */
@@ -763,6 +801,10 @@ double zcsr_runtime_shell_test_settings_dpi_multiplier(void) {
     return g_biz.dpi_multiplier;
 }
 
+void zcsr_runtime_shell_test_settings_set_dpi_multiplier(double value) {
+    host_on_apply(NULL, "setting.video.dpi_multiplier", value, (uim_ValueSource)0);
+}
+
 double zcsr_runtime_shell_test_settings_master_gain(void) {
     return g_biz.master;
 }
@@ -1049,6 +1091,17 @@ int zcsr_runtime_shell_run(const zcsr_runtime_shell_module* modules, int module_
         zcsr_log_write(ZCSR_LOG_LEVEL_ERROR, "shell", "WARN: windowed mode switch failed\n");
     }
     zcsr_surface_set_client_size(w_surface, w_startup_w, w_startup_h);
+    shell_apply_min_client_size();
+    {
+        int actual_w = 0, actual_h = 0;
+        zcsr_surface_get_client_size(w_surface, &actual_w, &actual_h);
+        if (actual_w > 0 && actual_h > 0) {
+            w_startup_w = w_cw = actual_w;
+            w_startup_h = w_ch = actual_h;
+            w_frame_host.cw = actual_w;
+            w_frame_host.ch = actual_h;
+        }
+    }
     zcsr_surface_set_focus_callback(w_surface, shell_surface_focus, NULL);
 
     w_renderer = zcsr_gl_create(w_surface, renderer_buf, sizeof(renderer_buf));
@@ -1176,6 +1229,7 @@ int zcsr_runtime_shell_run(const zcsr_runtime_shell_module* modules, int module_
             if (allow) w_running = false;
         }
 
+        shell_apply_min_client_size();
         {
             int cw = 0, ch = 0;
             zcsr_surface_get_client_size(w_surface, &cw, &ch);
@@ -1197,6 +1251,8 @@ int zcsr_runtime_shell_run(const zcsr_runtime_shell_module* modules, int module_
                                                    mst.released);
             if (w_active_module >= 0 && !w_settings_open &&
                 w_modules[w_active_module].pointer != NULL) {
+                /* Absolute window coordinates only. No relative mouse dx/dy
+                 * exists in this path; dpi_multiplier is not applied here. */
                 w_modules[w_active_module].pointer(mst.x, mst.y, mst.buttons,
                                                   pressed, released,
                                                   w_modules[w_active_module].user);
@@ -1263,8 +1319,8 @@ int zcsr_runtime_shell_run(const zcsr_runtime_shell_module* modules, int module_
             if (ev.action != ZCSR_KEY_DOWN || ev.text) continue;
 #if defined(ZCSR_RUNTIME_WITH_SETTINGS_PAGE)
             if (w_settings_open) {
-                if (ev.key == ZCSR_KEY_R) { reset_settings_page(); continue; }
-                {
+                if (!ev.repeat && ev.key == ZCSR_KEY_R) { reset_settings_page(); continue; }
+                if (!ev.repeat) {
                     int result = uim_settings_page_v2_handle_key(&w_v2_page, map_settings_key(ev.key));
                     if (result == 1) close_settings(true);
                     else if (result == -1) close_settings(false);
@@ -1273,9 +1329,9 @@ int zcsr_runtime_shell_run(const zcsr_runtime_shell_module* modules, int module_
             }
 #endif
             if (w_active_module < 0) {
-                if (ev.key == ZCSR_KEY_ESCAPE) { w_running = false; continue; }
+                if (!ev.repeat && ev.key == ZCSR_KEY_ESCAPE) { w_running = false; continue; }
 #if defined(ZCSR_RUNTIME_WITH_SETTINGS_PAGE)
-                if (ev.key == ZCSR_KEY_S) { open_settings_overlay(); continue; }
+                if (!ev.repeat && ev.key == ZCSR_KEY_S) { open_settings_overlay(); continue; }
 #endif
             } else {
                 bool consumed = false;
@@ -1285,17 +1341,20 @@ int zcsr_runtime_shell_run(const zcsr_runtime_shell_module* modules, int module_
                  * S as the global settings entry.
                  * 中文对照：模块优先消费按键；editor 用 S 切自己的设置页，不能被 shell 抢先
                  * 吃掉；模块不消费时，shell 才把 S 当成全局设置入口。 */
-                if (w_modules[w_active_module].key != NULL) {
+                if (w_modules[w_active_module].key_ex != NULL) {
+                    consumed = w_modules[w_active_module].key_ex(
+                        (int)ev.key, ev.repeat, w_modules[w_active_module].user);
+                } else if (w_modules[w_active_module].key != NULL) {
                     consumed = w_modules[w_active_module].key((int)ev.key,
                                                              w_modules[w_active_module].user);
                 }
 #if defined(ZCSR_RUNTIME_WITH_SETTINGS_PAGE)
-                if (!consumed && ev.key == ZCSR_KEY_S) {
+                if (!consumed && !ev.repeat && ev.key == ZCSR_KEY_S) {
                     open_settings_overlay();
                     continue;
                 }
 #endif
-                if (!consumed && ev.key == ZCSR_KEY_ESCAPE) {
+                if (!consumed && !ev.repeat && ev.key == ZCSR_KEY_ESCAPE) {
                     zcsr_log_write(ZCSR_LOG_LEVEL_INFO, "shell", "[shell] back to home\n");
                     w_active_module = -1;
                 }

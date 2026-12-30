@@ -1,4 +1,5 @@
 #include "player_reload.h"
+#include "uim_component_runtime.h"
 
 #include <stdio.h>
 #include <stdlib.h>

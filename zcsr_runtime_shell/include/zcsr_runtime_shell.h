@@ -91,6 +91,15 @@ void zcsr_runtime_shell_session_notify_pointer_capture_lost(void);
  * 与每帧把它供给各 UIPageView；runtime 内不硬编码 1.0。 */
 float zcsr_runtime_shell_dpi_scale(void);
 
+/* Minimum client area in 96-DPI logical units (0 = no minimum). The shell
+ * multiplies the request by the real host DPI, applies it to the native surface
+ * size limits before the renderer is created and re-applies it while the real
+ * DPI changes. It never uses the game dpi_multiplier setting.
+ * 中文：最小客户区尺寸（96-DPI 逻辑单位，0=不限制）。shell 按真实宿主 DPI 换算并作用于原生
+ * surface 尺寸限制，在创建 renderer 之前应用，并在真实 DPI 变化时重新应用；不使用游戏
+ * dpi_multiplier。调用可在 zcsr_runtime_window_run() 之前完成。 */
+void zcsr_runtime_shell_set_min_client_logical_size(int w, int h);
+
 /* One pluggable test module = one big button on the home screen.
  * All callbacks may be NULL except frame. r is the shared renderer; cw/ch are
  * the current window client size (module must adapt, resize between frames).
@@ -121,6 +130,12 @@ typedef struct zcsr_runtime_shell_module {
      * 中文：可选关闭否决：false 保持 window 打开（例如存在未保存编辑）。在 shell 消费 OS close
      * 请求之前调用。 */
     bool (*close_request)(void* user);
+    /* Optional key callback with auto-repeat flag. When present, the shell
+     * calls this instead of `key`; repeat=true means a held-key repeat event.
+     * Modules that treat shortcuts as single edges should ignore repeat=true.
+     * 中文：可选带自动重复标记的按键回调。存在时 shell 优先调用它而不是 `key`；
+     * repeat=true 表示按住键产生的重复事件。把快捷键当作单次边沿的模块应忽略 repeat=true。 */
+    bool (*key_ex)(int key, bool repeat, void* user);
 } zcsr_runtime_shell_module;
 
 /* Boots window/renderer/inputs/settings, runs the single main loop until the
@@ -208,6 +223,11 @@ int    zcsr_runtime_shell_test_settings_output_device_option_rc(void);
  * on_apply dispatch to engine APIs runs exactly as on a button activation.
  * 中文：经 shell 拥有的 v2 页驱动 Apply 阶段（测试接缝）；与按钮激活一样走真实 on_apply 分派。 */
 void   zcsr_runtime_shell_test_settings_apply(void);
+/* Test seam: dispatch the real v2 setting action for dpi_multiplier (same
+ * host_on_apply path as Apply), so tests can verify the multiplier does not
+ * change UI DPI scale.
+ * 中文：测试接缝：走真实 on_apply 分派设置 dpi_multiplier，验证其不改变 UI DPI。 */
+void   zcsr_runtime_shell_test_settings_set_dpi_multiplier(double value);
 #endif
 
 /* Modules consume this frame's wheel delta; it is cleared after being read, so one tick settles it once. 中文：模块消费本帧滚轮增量；读取后清零，保证一个 tick 只结算一次。 */

@@ -48,3 +48,6 @@ scope
   `tools/zcsr_build.sh` POSIX frontend, and drop the duplicated standalone
   command sequence
 - comments: add bilingual English-Chinese comments to the shell header and player module; no code, identifier, string or API change
+
+2026-12-30
+- Linux/strict-C compile fixes: include stdlib.h in test_runtime_layout_io.c and uim_component_runtime.h in player/player_reload.c

@@ -14,6 +14,7 @@
 #include "zcsr_runtime_shell.h"
 #include "zcsr/input.h"
 
+#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -25,6 +26,7 @@ static int shutdown_count;
 static int module_key_count;
 static int apply_count_before;
 static int apply_count_after;
+static float dpi_scale_before;
 
 #define CHECK(cond, msg)                                                     \
     do {                                                                     \
@@ -68,6 +70,7 @@ static void dummy_frame(zcsr_gl_renderer* r, int cw, int ch, void* user) {
         CHECK(zcsr_runtime_shell_test_settings_open(), "S opens v2 overlay");
         CHECK(zcsr_runtime_shell_test_settings_tab() == 0, "v2 starts on Video tab");
         CHECK(!zcsr_runtime_shell_test_settings_dirty(), "v2 starts clean");
+        dpi_scale_before = zcsr_runtime_shell_dpi_scale();
         apply_count_before = zcsr_runtime_shell_test_settings_apply_count();
         break;
     case 6:  inject(ZCSR_KEY_TAB, ZCSR_KEY_DOWN); break;
@@ -93,6 +96,23 @@ static void dummy_frame(zcsr_gl_renderer* r, int cw, int ch, void* user) {
         apply_count_after = zcsr_runtime_shell_test_settings_apply_count();
         CHECK(apply_count_after > apply_count_before, "Apply dispatched to engine APIs");
         CHECK(zcsr_runtime_shell_test_settings_dpi_multiplier() > 0.0, "dpi multiplier recorded");
+        CHECK(fabsf(zcsr_runtime_shell_dpi_scale() - dpi_scale_before) < 1e-6f,
+              "settings apply does not scale UI DPI");
+        zcsr_runtime_shell_test_settings_set_dpi_multiplier(3.5);
+        CHECK(fabs(zcsr_runtime_shell_test_settings_dpi_multiplier() - 3.5) < 1e-6,
+              "dpi multiplier seam records 3.5");
+        CHECK(fabsf(zcsr_runtime_shell_dpi_scale() - dpi_scale_before) < 1e-6f,
+              "dpi_multiplier never changes UI DPI");
+        zcsr_runtime_shell_test_settings_set_dpi_multiplier(0.05);
+        CHECK(fabs(zcsr_runtime_shell_test_settings_dpi_multiplier() - 0.05) < 1e-6,
+              "dpi multiplier seam records 0.05");
+        CHECK(fabsf(zcsr_runtime_shell_dpi_scale() - dpi_scale_before) < 1e-6f,
+              "0.05 sensitivity does not change UI DPI");
+        zcsr_runtime_shell_test_settings_set_dpi_multiplier(20.0);
+        CHECK(fabs(zcsr_runtime_shell_test_settings_dpi_multiplier() - 20.0) < 1e-6,
+              "dpi multiplier seam records 20.0");
+        CHECK(fabsf(zcsr_runtime_shell_dpi_scale() - dpi_scale_before) < 1e-6f,
+              "20.0 sensitivity does not change UI DPI");
         CHECK(zcsr_runtime_shell_test_settings_master_gain() >= 0.0, "master gain recorded");
         /* Output-device mapping: index 0 is the system default (empty endpoint);
          * the committed index stays within the enumerated range; an out-of-range
