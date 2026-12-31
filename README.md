@@ -1,6 +1,6 @@
 # ZCSR Runtime
 
-Version: 1.0.0 (internal). The `main` branch is the canonical history; no release tag is currently published.
+Version: 1.0.0.
 
 Runtime is the **runtime host**: the single OS-window, native window surface, input-pump and
 main-loop owner for ZCSR products. It links the engine and, when the product
@@ -21,9 +21,7 @@ input pump and one main loop.
   It stores page identity and visibility. It is not a general page stack and it
   is not a UI document owner.
 
-This README is the usage overview for every runtime module. Architecture and
-API details belong in a module's header comments (and, if a repo adds one,
-`docs/`); do not put plans, audits, or one-off reports in the repo.
+模块用法见下文；API 细节见对应头文件。
 
 ## Modules
 
@@ -33,7 +31,7 @@ API details belong in a module's header comments (and, if a repo adds one,
 | `zcsr_task_scheduler/` | Generic worker pool. Non-blocking submit, blocking wait, `parallel_for` with inline fallback if scheduling fails. No render/UI/file knowledge. | `zcsr_task_scheduler.h` |
 | `zcsr_runtime_shell/` | The only window/main-loop owner. Hosts a module table, keyboard/pointer/close routing, optional settings overlay, shared native window surface/renderer and task pool. | `zcsr_runtime_shell.h` |
 | `player/` | Standalone `zcsr_player` executable. Loads a UIM project and renders pages through UIM; it never compiles editor chrome or ImGui. With no argument it uses the default `project.uireproj` name; a `.uiproj` scene fixture can also be loaded through `--play`. The checked fixtures are `tests/fixtures/rule_demo.uireproj` and `tests/fixtures/scene_demo.uiproj`. | `zcsr_player --play <project.uireproj|project.uiproj>` |
-| `tests/` | Runtime-level frame-loop and shell tests; player autoquit cases use a native window surface and follow the registration condition below. | CTest |
+| `tests/` | Runtime-level frame-loop and shell tests. | CTest |
 
 ### Frame loop
 
@@ -112,6 +110,14 @@ A standalone configure points at the dependency source directories with
 dependency note above). The build layout is `<build-root>/<repo>/<preset>`; the
 guard default `<build-root>` is `<checkout-parent>/build/zcsr`.
 
+Linux 有窗口的构建需要引擎的 X11/GLX 开发包：
+
+```sh
+sudo apt-get install libx11-dev libgl1-mesa-dev
+```
+
+缺少窗口开发包时配置回退到 `ZCSR_LINUX_WINDOW_BACKEND=none`，仅构建无窗口库与 headless 测试。
+
 `ZCSR_LINUX_WINDOW_BACKEND=none` and `ZCSR_AUDIO_BACKEND=none` are engine cache
 options passed through to the engine subproject; they apply to Linux only.
 `none` keeps the library and headless tests building without window or audio
@@ -120,9 +126,8 @@ development packages; no GL window is created in that configuration.
 Options:
 
 - `ZCSR_RUNTIME_BUILD_PLAYER=ON` (default): builds `zcsr_player`; requires UIM.
-  The player autoquit CTest cases open a native window surface: they register when a
-  window backend is available, and are left unregistered when
-  `ZCSR_LINUX_WINDOW_BACKEND=none`.
+  The player autoquit CTest cases open a native window surface: they are not
+  registered when `ZCSR_LINUX_WINDOW_BACKEND=none`.
 - `ZCSR_RUNTIME_WITH_SETTINGS_PAGE=OFF` (default): no setting page container;
   `ON` adds the settings overlay and forces the UIM `zcsr_ui_page_manager`
   CMake target on; `zcsr_page_manager` is its compatibility alias.
@@ -140,46 +145,27 @@ variables are provided by the engine but affect the shell and player directly.
 | `ZCSR_FONT_TTF` | system font probe, then the built-in 8×8 font | Engine-provided path to a TTF loaded in place of the system font candidates. |
 | `ZCSR_ASSET_DIR` | process working directory | Engine-provided base directory used to resolve relative asset paths. |
 
-## Release 1.0 test boundary
+## Testing
 
-测试由 CTest 提供，当前结果以 `ctest` 输出为准；这些测试验证 runtime host、
-frame loop、scheduler、settings key routing 与 player 入口，不是性能基准，
-也不建立渲染性能结论。`ctest --test-dir <build> -N` 列出当前配置实际注册的用例；
-player autoquit 用例在 headless Linux 配置下不注册。运行当前套件：
-`ctest --test-dir <build> -C Release --output-on-failure`。
+```sh
+ctest --test-dir <build> -C Release --output-on-failure
+```
 
-## Known 1.0 boundaries
+`ctest --test-dir <build> -N` 列出当前配置注册的用例；`player` autoquit 用例需要原生窗口表面，在 `ZCSR_LINUX_WINDOW_BACKEND=none` 下不注册。
 
-- The `text` callback is part of the module descriptor. The 1.0 shell drains
-  `zcsr_input_ext_take_text()` and dispatches it to the active module; text/IME
-  behavior still depends on the engine text backend and must be tested per
-  platform before a product relies on it.
-- The optional setting page is owned by the independent setting page container.
-  Runtime owns the host window and loop, not setting page content.
-- Maintenance baseline: Windows 10+, macOS 15+, Android 13+ (API 33+),
-  Linux 2026 current PC baseline (the SteamOS PC baseline is the same). This
-  repository's 1.0 desktop delivery target ships no Android backend; Android belongs to
-  the ZCSR platform baseline, not this desktop delivery target. Per-system backends,
-  dependencies, verification evidence and unverified items are recorded in the
-  single matrix maintained in the engine repository:
-  `zero-coupling-signal-router/docs/PLATFORM_VERIFICATION.md`. This
-  repository's CI includes Linux and macOS jobs; a real build and run on each
-  system is evidenced by that CI job and on-device verification, not by the
-  Windows-side checkout. Linux builds the player
-  at `${CMAKE_BINARY_DIR}/zcsr_player` for single-config generators and
-  `${CMAKE_BINARY_DIR}/Debug/zcsr_player` for multi-config generators; the
-  editor workspace may build and launch that player from its own build tree,
-  but this does not make the player an editor product: a standalone runtime
-  build never compiles the editor, and the player runs without it.
-  Runtime owns no platform backend: window, renderer, input, input-ext and
-  audio backends are owned by the engine modules listed in the engine
-  repository; runtime and player reuse them through the engine CMake targets.
+## 1.0 Boundaries
 
-## Runtime theme configuration and samples
+- `text` 回调是模块描述符的一部分；shell 将 `zcsr_input_ext_take_text()` 的文本分发给当前模块，文本/IME 行为取决于引擎文本后端。
+- 可选设置页由独立 setting page container 持有；runtime 持有宿主窗口与主循环，不持有设置页内容。
+- 维护基线：Windows 10+、macOS 15+、Android 13+ (API 33+)、Linux 2026 当前 PC 基线（SteamOS PC 基线同此）。本仓库 1.0 桌面目标不交付 Android backend；Android 属于 ZCSR 平台基线，不是本仓库桌面范围。各系统后端与依赖见引擎仓 `zero-coupling-signal-router/docs/PLATFORM_VERIFICATION.md`。
+- Linux 上单配置生成器的 `zcsr_player` 位于 `${CMAKE_BINARY_DIR}/zcsr_player`，多配置生成器位于 `${CMAKE_BINARY_DIR}/Debug/zcsr_player`；editor 工作区可构建并启动 player，但独立 runtime 构建不编译 editor，player 可独立运行。
+- 窗口、渲染、输入、输入扩展与音频后端由引擎模块提供，runtime 与 player 通过引擎 CMake target 使用它们。
 
-- **`zcsr_runtime_config`**：解析 `.zcstheme` 并定位主题文件。`--theme <file>` 替换用户层；未指定时按用户配置目录 → 项目目录查找；`.zcstheme` 无 `preset=` 时回退读取 legacy `theme.ini` 的 preset；格式错误的层被忽略。提供 `zcsr_runtime_config_init_theme`。
-- **Player 主题绑定**：`player_module_init` 在视图创建后以真实 host DPI 加载主题，并调用 `uipage_view_set_theme` 绑定到 `UIPageView`，页面翻译器据此解析角色颜色（唯一主题源为 UIM `uim_Theme`）。命令行支持 `--play <path>` 与 `--theme <file>`。
-- **Samples**：`samples/sample_{competitive_3d,anime_open_world,card,tower_defense}.c` 生成目标 `zcsr_runtime_sample_<id>` 及 headless 测试 `runtime_sample_<id>`；仅用于测试，不安装、不链接进 runtime。
+## Theme configuration and samples
+
+- **主题配置 (`zcsr_runtime_config`)**：解析 `.zcstheme` 并定位主题文件。主题按优先级加载：`--theme <file>` > 用户配置目录 > 项目目录；`.zcstheme` 缺少 `preset=` 时读取 `theme.ini` 的 preset；格式错误的层会被忽略。
+- **Player**：`zcsr_player --play <project> [--theme <file>]` 启动项目；加载的主题作为页面 UI 的唯一主题源（`uim_Theme`），用于解析角色颜色。
+- **Samples**：`samples/sample_{competitive_3d,anime_open_world,card,tower_defense}.c` 提供示例目标 `zcsr_runtime_sample_<id>`；示例不安装、不链接进 runtime。
 
 ## License
 
