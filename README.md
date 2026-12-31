@@ -175,6 +175,12 @@ player autoquit 用例在 headless Linux 配置下不注册。运行当前套件
   audio backends are owned by the engine modules listed in the engine
   repository; runtime and player reuse them through the engine CMake targets.
 
+## Runtime theme configuration and samples
+
+- **`zcsr_runtime_config`**：解析 `.zcstheme` 并定位主题文件。`--theme <file>` 替换用户层；未指定时按用户配置目录 → 项目目录查找；`.zcstheme` 无 `preset=` 时回退读取 legacy `theme.ini` 的 preset；格式错误的层被忽略。提供 `zcsr_runtime_config_init_theme`。
+- **Player 主题绑定**：`player_module_init` 在视图创建后以真实 host DPI 加载主题，并调用 `uipage_view_set_theme` 绑定到 `UIPageView`，页面翻译器据此解析角色颜色（唯一主题源为 UIM `uim_Theme`）。命令行支持 `--play <path>` 与 `--theme <file>`。
+- **Samples**：`samples/sample_{competitive_3d,anime_open_world,card,tower_defense}.c` 生成目标 `zcsr_runtime_sample_<id>` 及 headless 测试 `runtime_sample_<id>`；仅用于测试，不安装、不链接进 runtime。
+
 ## License
 
 本项目按 GNU Affero General Public License v3.0（AGPL-3.0）授权，完整许可证文本见仓库根目录 `LICENSE`。版权行：Copyright (C) 2026 Talmaidev。

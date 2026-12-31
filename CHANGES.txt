@@ -1,4 +1,9 @@
 ZCSR Runtime change notes
+2026-12-31
+- zcsr_runtime_config: runtime theme discovery + `.zcstheme` parsing (`--theme` > user dir > project dir, legacy `theme.ini` preset fallback, malformed layers ignored); target `zcsr_runtime_config` + CTest `runtime_config`
+- samples: `samples/sample_{competitive_3d,anime_open_world,card,tower_defense}.c` -> `zcsr_runtime_sample_<id>` + CTest `runtime_sample_<id>`, wired under `BUILD_TESTING`, not installed, not linked into runtime
+- player: `--theme <file>` support and `.zcstheme`/`theme.ini` loading in `player_module_init` with real host DPI; the loaded `uim_Theme` is bound to the player `UIPageView` (`uipage_view_set_theme`) so page role colors follow the configured theme
+
 2026-11-21
 
 history

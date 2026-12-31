@@ -11,6 +11,7 @@
 #include "player_reload.h"
 
 #include "zcsr/clock.h"
+#include "zcsr_runtime_config.h"
 
 #include "zcsr/gl_render.h"
 #include "zcsr/image.h"
@@ -288,7 +289,13 @@ typedef struct PlayerModule {
     uint64_t frame_counter;            /* monotonic host fence for the current frame. 中文：当前帧单调递增 fence。 */
     int cw;
     int ch;
+    uim_Theme theme;                   /* theme loaded from .zcstheme/theme.ini, bound to the page view. */
 } PlayerModule;
+
+/* Launch arguments parsed by zcsr_player_main and consumed by player_module_init
+ * after the shell provides the real host DPI (so theme metrics scale once). */
+static char player_launch_project_dir[512];
+static const char *player_launch_theme_arg;
 
 static bool player_load_scene(PlayerModule *m) {
     unsigned char *scene_bytes = NULL;
@@ -459,8 +466,21 @@ static bool player_module_init(zcsr_gl_renderer *r, int cw, int ch, void *user) 
     }
     {
         float dpi = zcsr_runtime_shell_dpi_scale();
+        zcsr_RuntimeConfigStatus theme_status;
         (void)uipage_view_set_dpi_scale(m->view, dpi);
         (void)uim_input_scale_init(&m->input_scale, dpi, 1.0f);
+        /* Theme: UIM is the single theme source. Load .zcstheme /
+         * legacy theme.ini with the real host DPI once and bind the copy to
+         * the page view so the page translator resolves role colors from it.
+         * 中文：主题唯一来源为 UIM；以真实主机 DPI 加载 .zcstheme/theme.ini 并绑定到视图，
+         * 页面翻译器据此解析语义色角色。 */
+        memset(&theme_status, 0, sizeof(theme_status));
+        (void)zcsr_runtime_config_init_theme(&m->theme, uim_THEME_DARK, dpi, 16.0f,
+                                             player_launch_project_dir, player_launch_theme_arg,
+                                             &theme_status);
+        (void)uipage_view_set_theme(m->view, &m->theme);
+        if (player_launch_theme_arg && player_launch_theme_arg[0] && !theme_status.user_loaded)
+            fprintf(stderr, "player: --theme '%s' could not be loaded\n", player_launch_theme_arg);
     }
 
     if (!zcsr_gl_font_default(r, 16, player_font_buf, sizeof(player_font_buf))) {
@@ -581,11 +601,33 @@ static void player_module_shutdown(zcsr_gl_renderer *r, void *user) {
 
 int zcsr_player_main(int argc, char **argv) {
     static PlayerModule module;
+    static char project_dir[512];
     zcsr_runtime_shell_module mod;
+    const char *theme_arg = NULL;
+    int argi;
+    for (argi = 1; argi < argc; ++argi) {
+        if (strcmp(argv[argi], "--theme") == 0 && argi + 1 < argc) {
+            theme_arg = argv[++argi];
+        }
+    }
     if (argc < 3 || strcmp(argv[1], "--play") != 0 || !argv[2] || !argv[2][0]) {
-        fprintf(stderr, "usage: zcsr_player [--play <project.uireproj|project.uiproj>]\n");
+        fprintf(stderr, "usage: zcsr_player --play <project.uireproj|project.uiproj> [--theme <theme.zcstheme>]\n");
         return 1;
     }
+    /* Project directory = dirname of the project path; theme discovery follows
+     * zcsr_runtime_config (--theme > user dir > project dir, legacy theme.ini). */
+    {
+        size_t plen = strlen(argv[2]);
+        size_t cut = plen;
+        while (cut > 0u && argv[2][cut - 1u] != '/' && argv[2][cut - 1u] != '\\') --cut;
+        if (cut > 0u) --cut; /* drop separator */
+        if (cut >= sizeof(project_dir)) cut = sizeof(project_dir) - 1u;
+        memcpy(project_dir, argv[2], cut);
+        project_dir[cut] = '\0';
+        if (cut == 0u) { project_dir[0] = '.'; project_dir[1] = '\0'; }
+    }
+    memcpy(player_launch_project_dir, project_dir, sizeof(player_launch_project_dir));
+    player_launch_theme_arg = theme_arg;
     memset(&module, 0, sizeof(module));
     module.reload.project_path = argv[2];
     memset(&mod, 0, sizeof(mod));

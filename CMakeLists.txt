@@ -111,6 +111,10 @@ endif()
 add_subdirectory(zcsr_task_scheduler)
 add_subdirectory(zcsr_frame_loop)
 add_subdirectory(zcsr_runtime_shell)
+add_subdirectory(zcsr_runtime_config)
+if(NOT DEFINED BUILD_TESTING OR BUILD_TESTING)
+  add_subdirectory(samples)
+endif()
 
 # --- Install / export package -------------------------------------------------
 install(TARGETS zcsr_task_scheduler zcsr_frame_loop zcsr_runtime_shell
