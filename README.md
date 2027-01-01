@@ -166,6 +166,7 @@ ctest --test-dir <build> -C Release --output-on-failure
 - **主题配置 (`zcsr_runtime_config`)**：解析 `.zcstheme` 并定位主题文件。主题按优先级加载：`--theme <file>` > 用户配置目录 > 项目目录；`.zcstheme` 缺少 `preset=` 时读取 `theme.ini` 的 preset；格式错误的层会被忽略。
 - **Player**：`zcsr_player --play <project> [--theme <file>]` 启动项目；加载的主题作为页面 UI 的唯一主题源（`uim_Theme`），用于解析角色颜色。
 - **Samples**：`samples/sample_{competitive_3d,anime_open_world,card,tower_defense}.c` 提供示例目标 `zcsr_runtime_sample_<id>`；示例不安装、不链接进 runtime。
+- **Template viewer**：`zcsr_runtime_template_viewer` 可预览 combat/anime/card/tower-defense 模板的 Dark/Light 效果，支持 `--dump` 导出帧与 `--click x,y` 模拟点击。
 
 ## License
 

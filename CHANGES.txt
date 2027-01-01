@@ -1,4 +1,7 @@
 ZCSR Runtime change notes
+2027-01-01
+- linux build: `zcsr_runtime_config` links `m` on Unix (non-Apple) — its public header pulls in UIM's header-only `uim_theme_data.h`, which calls `pow()`; C consumers on Linux do not get libm implicitly. `samples/template_viewer.c` includes `uim_page_render.h` so `zcsr_page_render` is declared (GCC 16 rejects implicit declarations; MSVC only warned).
+
 2026-12-31
 - zcsr_runtime_config: runtime theme discovery + `.zcstheme` parsing (`--theme` > user dir > project dir, legacy `theme.ini` preset fallback, malformed layers ignored); target `zcsr_runtime_config` + CTest `runtime_config`
 - samples: `samples/sample_{competitive_3d,anime_open_world,card,tower_defense}.c` -> `zcsr_runtime_sample_<id>` + CTest `runtime_sample_<id>`, wired under `BUILD_TESTING`, not installed, not linked into runtime
@@ -56,3 +59,7 @@ scope
 
 2026-12-30
 - Linux/strict-C compile fixes: include stdlib.h in test_runtime_layout_io.c and uim_component_runtime.h in player/player_reload.c
+
+2026-12-31
+- runtime samples now drive zcsr_tools domain packs (`zcsr_rng`, `zcsr_game_two_dimensional`, `zcsr_card`, `zcsr_competitive_3d`, `zcsr_tower_defense`, `zcsr_open_world_*`) and assert positive/negative flows
+- new `zcsr_runtime_template_viewer` (`samples/template_viewer.c`): previews combat/anime/card/tower_defense pages in Dark/Light, optional `--page`, `--click x,y`, `--frames`, `--dump out.bmp` (real GL readback)

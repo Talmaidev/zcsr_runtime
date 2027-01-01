@@ -112,7 +112,38 @@ add_subdirectory(zcsr_task_scheduler)
 add_subdirectory(zcsr_frame_loop)
 add_subdirectory(zcsr_runtime_shell)
 add_subdirectory(zcsr_runtime_config)
+# Samples link the zcsr_tools domain packs as adapters. Build the required pack
+# targets here from the sibling tools repo when they are not already provided
+# by a parent build (tools still never depends on UIM). Tests are not
+# registered from tools into runtime's suite.
+set(ZCSR_TOOLS_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../zcsr_tools" CACHE PATH "zcsr tools repo")
 if(NOT DEFINED BUILD_TESTING OR BUILD_TESTING)
+  if(NOT TARGET zcsr_card)
+    add_library(zcsr_rng STATIC ${ZCSR_TOOLS_DIR}/common/zcsr_rng/src/rng.c)
+    target_include_directories(zcsr_rng PUBLIC ${ZCSR_TOOLS_DIR}/common/zcsr_rng/include)
+    add_library(zcsr_game_two_dimensional STATIC
+      ${ZCSR_TOOLS_DIR}/common/zcsr_game_two_dimensional/src/game_two_dimensional.c)
+    target_include_directories(zcsr_game_two_dimensional PUBLIC
+      ${ZCSR_TOOLS_DIR}/common/zcsr_game_two_dimensional/include)
+    add_library(zcsr_card STATIC ${ZCSR_TOOLS_DIR}/card/zcsr_card/src/card.c)
+    target_include_directories(zcsr_card PUBLIC ${ZCSR_TOOLS_DIR}/card/zcsr_card/include)
+    target_link_libraries(zcsr_card PUBLIC zcsr_rng)
+    add_library(zcsr_competitive_3d STATIC
+      ${ZCSR_TOOLS_DIR}/competitive_3d/zcsr_competitive_3d/src/competitive_3d.c)
+    target_include_directories(zcsr_competitive_3d PUBLIC
+      ${ZCSR_TOOLS_DIR}/competitive_3d/zcsr_competitive_3d/include)
+    add_library(zcsr_tower_defense STATIC
+      ${ZCSR_TOOLS_DIR}/tower_defense/zcsr_tower_defense/src/tower_defense.c)
+    target_include_directories(zcsr_tower_defense PUBLIC
+      ${ZCSR_TOOLS_DIR}/tower_defense/zcsr_tower_defense/include)
+    target_link_libraries(zcsr_tower_defense PUBLIC zcsr_game_two_dimensional)
+    foreach(ow_pack IN ITEMS quest dialogue inventory party interaction)
+      add_library(zcsr_open_world_${ow_pack} STATIC
+        ${ZCSR_TOOLS_DIR}/open_world/zcsr_open_world_${ow_pack}/src/open_world_${ow_pack}.c)
+      target_include_directories(zcsr_open_world_${ow_pack} PUBLIC
+        ${ZCSR_TOOLS_DIR}/open_world/zcsr_open_world_${ow_pack}/include)
+    endforeach()
+  endif()
   add_subdirectory(samples)
 endif()
 
